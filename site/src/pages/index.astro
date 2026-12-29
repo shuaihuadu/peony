@@ -158,8 +158,8 @@ const canonicalHref = new URL(isEnglish ? `${basePath}en/` : basePath, Astro.sit
 const chineseHref = new URL(basePath, Astro.site);
 const englishHref = new URL(`${basePath}en/`, Astro.site);
 const startHref = isEnglish
-	? 'https://github.com/shuaihuadu/peonyai#local-development'
-	: 'https://github.com/shuaihuadu/peonyai/blob/main/README.zh-CN.md#本地启动';
+	? 'https://github.com/shuaihuadu/peony#local-development'
+	: 'https://github.com/shuaihuadu/peony/blob/main/README.zh-CN.md#本地开发';
 const sectionIds = ['capabilities', 'experience', 'architecture', 'roadmap'];
 ---
 
@@ -197,7 +197,7 @@ const sectionIds = ['capabilities', 'experience', 'architecture', 'roadmap'];
 			</nav>
 			<div class="header-actions">
 				<a class="language-switch" href={languageHref} hreflang={copy.languageLang} aria-label={copy.languageAria}>{copy.languageLabel}</a>
-				<a class="header-action" href="https://github.com/shuaihuadu/peonyai">GitHub <span aria-hidden="true">↗</span></a>
+				<a class="header-action" href="https://github.com/shuaihuadu/peony">GitHub <span aria-hidden="true">↗</span></a>
 			</div>
 		</header>
 
@@ -208,7 +208,7 @@ const sectionIds = ['capabilities', 'experience', 'architecture', 'roadmap'];
 					<h1 id="hero-title">{copy.heroTitle[0]}<br />{copy.heroTitle[1]}</h1>
 					<p class="hero-lead">{copy.heroLead}</p>
 					<div class="hero-actions">
-						<a class="button button-primary" href="https://github.com/shuaihuadu/peonyai">{copy.viewGitHub} <span aria-hidden="true">↗</span></a>
+						<a class="button button-primary" href="https://github.com/shuaihuadu/peony">{copy.viewGitHub} <span aria-hidden="true">↗</span></a>
 						<a class="button button-secondary" href={startHref}>{copy.localStart} <span aria-hidden="true">→</span></a>
 					</div>
 				</div>
@@ -315,7 +315,7 @@ const sectionIds = ['capabilities', 'experience', 'architecture', 'roadmap'];
 			<section class="closing">
 				<p>{copy.closingKicker}</p>
 				<h2>{copy.closingTitle[0]}<br />{copy.closingTitle[1]}</h2>
-				<a class="button button-light" href="https://github.com/shuaihuadu/peonyai">{copy.closingAction} <span aria-hidden="true">↗</span></a>
+				<a class="button button-light" href="https://github.com/shuaihuadu/peony">{copy.closingAction} <span aria-hidden="true">↗</span></a>
 			</section>
 		</main>
 
@@ -329,7 +329,7 @@ const sectionIds = ['capabilities', 'experience', 'architecture', 'roadmap'];
 				<span>Peony AI</span>
 			</a>
 			<p>{copy.footer}</p>
-			<div><a href="https://github.com/shuaihuadu/peonyai">GitHub</a><a href="https://github.com/shuaihuadu/peonyai/blob/main/LICENSE">MIT License</a></div>
+			<div><a href="https://github.com/shuaihuadu/peony">GitHub</a><a href="https://github.com/shuaihuadu/peony/blob/main/LICENSE">MIT License</a></div>
 		</footer>
 	</body>
 </html>

@@ -56,8 +56,8 @@ Before contributing, please read the [development and branch workflow](CONTRIBUT
 Install the [.NET 11 SDK](global.json) and Node.js (with npm), then clone and build:
 
 ```bash
-git clone https://github.com/shuaihuadu/peonyai.git
-cd peonyai
+git clone https://github.com/shuaihuadu/peony.git
+cd peony
 
 # Build .NET 11 backend
 dotnet build PeonyAI.slnx

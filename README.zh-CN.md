@@ -56,8 +56,8 @@ src/
 本机需安装 [.NET 11 SDK](global.json) 与 Node.js（含 npm），克隆后直接构建：
 
 ```bash
-git clone https://github.com/shuaihuadu/peonyai.git
-cd peonyai
+git clone https://github.com/shuaihuadu/peony.git
+cd peony
 
 # 构建 .NET 11 本地宿主
 dotnet build PeonyAI.slnx
