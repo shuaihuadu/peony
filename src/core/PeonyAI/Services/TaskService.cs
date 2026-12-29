@@ -15,11 +15,9 @@ namespace PeonyAI;
 /// <param name="events">保存和回放任务过程事件的存储。</param>
 public sealed class TaskService(ITaskRepository tasks, IFolderRepository folders, IProfileRepository profileRepository, AgentResolver agentResolver, IFileChangeRepository changes, TaskExecutionCoordinator coordinator, IWorkspaceFileGuard fileGuard, ITaskEventStore events)
 {
-    internal const string WorkspaceChanged = "TaskWorkspaceChangedEvent";
-    internal const string FileChangeWorkspace = "FileChangeWorkspaceEvent";
     private const int MaxTitleLength = 120;
-
-    internal static bool IsWorkspaceMetadata(TaskEventRecord record) => record.EventType is WorkspaceChanged or FileChangeWorkspace;
+    private readonly TaskArtifactReader _artifactReader = new(tasks, folders, events, fileGuard);
+    private readonly TaskFileRestorer _fileRestorer = new(tasks, folders, events, changes, coordinator, fileGuard);
 
     /// <inheritdoc cref="ITaskRepository.ListTasksAsync" />
     public Task<IReadOnlyList<TaskRecord>> ListAsync(CancellationToken cancellationToken = default) =>
@@ -100,25 +98,12 @@ public sealed class TaskService(ITaskRepository tasks, IFolderRepository folders
         }
 
         IReadOnlyList<TaskEventRecord> history = await events.ListTaskEventsAsync(id, cancellationToken: cancellationToken).ConfigureAwait(false);
-        TaskEventRecord? selection = history.LastOrDefault(static item => item.EventType == WorkspaceChanged);
+        TaskConversationSnapshot snapshot = TaskConversationSnapshot.Project(history, task.FolderId);
         return task with
         {
-            WorkspaceFolderId = selection is null ? task.FolderId : JsonSerializer.Deserialize<Guid?>(selection.PayloadJson),
-            HasWorkspaceHistory = task.HasWorkspaceHistory || history.Any(static item => ReadRunFolderId(item) is not null),
+            WorkspaceFolderId = snapshot.HasWorkspaceSelection ? snapshot.SelectedWorkspaceFolderId : task.FolderId,
+            HasWorkspaceHistory = task.HasWorkspaceHistory || snapshot.HasWorkspaceHistory,
         };
-    }
-
-    internal static Guid? ReadRunFolderId(TaskEventRecord record)
-    {
-        if (record.EventType != "UserMessageEvent")
-        {
-            return null;
-        }
-
-        using JsonDocument payload = JsonDocument.Parse(record.PayloadJson);
-        return payload.RootElement.TryGetProperty("workspaceFolderId", out JsonElement folder) && folder.ValueKind == JsonValueKind.String
-            ? folder.GetGuid()
-            : null;
     }
 
     /// <summary>
@@ -140,7 +125,7 @@ public sealed class TaskService(ITaskRepository tasks, IFolderRepository folders
         if (folderId is null)
         {
             (IAgentAdapter? adapter, _, _) = await agentResolver.ResolveAsync(task.AgentId, cancellationToken).ConfigureAwait(false);
-            if (adapter is not PeonyAgentAdapter)
+            if (adapter is not ITextChatAgentAdapter || !adapter.Descriptor.Capabilities.SupportsFolderlessChat)
             {
                 return new(null, PeonyErrors.TaskWorkspaceRequired);
             }
@@ -151,7 +136,7 @@ public sealed class TaskService(ITaskRepository tasks, IFolderRepository folders
             return new(null, PeonyErrors.FolderNotFound, true);
         }
 
-        await coordinator.PublishEventAsync(id, WorkspaceChanged, JsonSerializer.Serialize(folderId), cancellationToken).ConfigureAwait(false);
+        await coordinator.PublishEventAsync(id, TaskEventTypes.WorkspaceChanged, JsonSerializer.Serialize(folderId), cancellationToken).ConfigureAwait(false);
         return new(task with { WorkspaceFolderId = folderId });
     }
 
@@ -185,13 +170,15 @@ public sealed class TaskService(ITaskRepository tasks, IFolderRepository folders
         if (folder is null)
         {
             (IAgentAdapter? textAdapter, string? providerId, string? defaultTextModelId) = await agentResolver.ResolveAsync(selectedAgentId, cancellationToken).ConfigureAwait(false);
-            if (textAdapter is not PeonyAgentAdapter peony || !SupportsTextChat(executionMode, contextFiles))
+            if (textAdapter is not ITextChatAgentAdapter textChat
+                || !textAdapter.Descriptor.Capabilities.SupportsFolderlessChat
+                || !SupportsTextChat(executionMode, contextFiles))
             {
                 return new(null, PeonyErrors.TaskWorkspaceRequired);
             }
 
             TaskRecord chat = await tasks.CreateTaskAsync(null, title.Trim(), selectedAgentId, executionMode, "running", cancellationToken).ConfigureAwait(false);
-            coordinator.StartTextChat(chat.Id, selectedAgentId, prompt, peony, modelProviderId ?? providerId, modelId ?? defaultTextModelId);
+            coordinator.StartTextChat(chat.Id, selectedAgentId, prompt, textChat, modelProviderId ?? providerId, modelId ?? defaultTextModelId);
             return new(chat);
         }
 
@@ -252,12 +239,14 @@ public sealed class TaskService(ITaskRepository tasks, IFolderRepository folders
         if (task.WorkspaceFolderId is not Guid folderId)
         {
             (IAgentAdapter? textAdapter, string? providerId, string? textModelId) = await agentResolver.ResolveAsync(task.AgentId, cancellationToken).ConfigureAwait(false);
-            if (textAdapter is not PeonyAgentAdapter peony || !SupportsTextChat(AgentExecutionMode.PlanOnly, contextFiles))
+            if (textAdapter is not ITextChatAgentAdapter textChat
+                || !textAdapter.Descriptor.Capabilities.SupportsFolderlessChat
+                || !SupportsTextChat(AgentExecutionMode.PlanOnly, contextFiles))
             {
                 return new(null, PeonyErrors.TaskWorkspaceRequired);
             }
 
-            return coordinator.StartTextChat(id, task.AgentId, prompt, peony, providerId, textModelId)
+            return coordinator.StartTextChat(id, task.AgentId, prompt, textChat, providerId, textModelId)
                 ? new(task)
                 : new(null, PeonyErrors.TaskReplyUnavailable);
         }
@@ -283,11 +272,13 @@ public sealed class TaskService(ITaskRepository tasks, IFolderRepository folders
     private static bool SupportsTextChat(AgentExecutionMode mode, IReadOnlyList<string>? contextFiles) =>
         mode is AgentExecutionMode.PlanOnly or AgentExecutionMode.AskBeforeEdit && contextFiles is null or { Count: 0 };
 
-    /// <summary>为同一任务的最新问题启动独立的文本生成，不改变原会话。</summary>
-    /// <param name="id">任务标识。</param>
-    /// <param name="replySeq">回复完成事件的序号。</param>
-    /// <param name="cancellationToken">取消请求校验的令牌；后台执行通过任务取消入口停止。</param>
-    /// <returns>已接受的任务，或者回复缺失、过期、不支持或运行冲突的结果。</returns>
+    /// <summary>
+    /// 为当前任务的最新一条提问生成一份独立的备选文本回复，不覆盖原回复也不调用任何工具。
+    /// </summary>
+    /// <param name="id">任务编号。</param>
+    /// <param name="replySeq">要重新生成的回复完成事件序号。</param>
+    /// <param name="cancellationToken">取消令牌。</param>
+    /// <returns>成功接受请求返回任务信息，否则返回回复不存在、不支持或运行冲突原因。</returns>
     public async Task<OperationResult<TaskRecord>> RegenerateReplyAsync(Guid id, long replySeq, CancellationToken cancellationToken = default)
     {
         using TaskExecutionCoordinator.TaskMutation mutation = await coordinator.EnterMutationAsync(id, cancellationToken).ConfigureAwait(false);
@@ -297,7 +288,9 @@ public sealed class TaskService(ITaskRepository tasks, IFolderRepository folders
             return new(null, IsMissing: true);
         }
 
-        TaskReplyHistory history = TaskReplyHistory.Read(await events.ListTaskEventsAsync(id, cancellationToken: cancellationToken).ConfigureAwait(false));
+        TaskConversationSnapshot history = TaskConversationSnapshot.Project(
+            await events.ListTaskEventsAsync(id, cancellationToken: cancellationToken).ConfigureAwait(false),
+            task.FolderId);
         if (!history.ReplyQuestions.TryGetValue(replySeq, out long questionSeq))
         {
             return new(null, IsMissing: true);
@@ -309,23 +302,25 @@ public sealed class TaskService(ITaskRepository tasks, IFolderRepository folders
         }
 
         (IAgentAdapter? adapter, string? providerId, string? modelId) = await agentResolver.ResolveAsync(task.AgentId, cancellationToken).ConfigureAwait(false);
-        if (adapter is not PeonyAgentAdapter peony)
+        if (adapter is not ITextChatAgentAdapter textChat || !adapter.Descriptor.Capabilities.SupportsReplyRegeneration)
         {
             return new(null, PeonyErrors.TaskReplyUnavailable);
         }
 
         history.Conversation.RemoveAt(history.Conversation.Count - 1);
-        return await coordinator.TryStartRegenerationAsync(id, history, peony, providerId, modelId, cancellationToken).ConfigureAwait(false)
+        return await coordinator.TryStartRegenerationAsync(id, history, textChat, providerId, modelId, cancellationToken).ConfigureAwait(false)
             ? new(task)
             : new(null, PeonyErrors.TaskReplyUnavailable);
     }
 
-    /// <summary>保存或清除一条已完成文本回复的本机反馈。</summary>
-    /// <param name="id">任务标识。</param>
+    /// <summary>
+    /// 保存或清除用户对某条已完成文本回复的本地点赞/点踩反馈。
+    /// </summary>
+    /// <param name="id">任务编号。</param>
     /// <param name="replySeq">回复完成事件的序号。</param>
-    /// <param name="feedback">点赞、点踩或清除反馈。</param>
+    /// <param name="feedback">反馈值（<c>like</c>、<c>dislike</c> 或 <c>none</c>）。</param>
     /// <param name="cancellationToken">取消令牌。</param>
-    /// <returns>保存结果，或者无效反馈及回复缺失信息。</returns>
+    /// <returns>保存结果，或者反馈无效及回复不存在的原因。</returns>
     public async Task<OperationResult<bool>> SetReplyFeedbackAsync(Guid id, long replySeq, string? feedback, CancellationToken cancellationToken = default)
     {
         if (feedback is not ("like" or "dislike" or "none"))
@@ -334,14 +329,15 @@ public sealed class TaskService(ITaskRepository tasks, IFolderRepository folders
         }
 
         using TaskExecutionCoordinator.TaskMutation mutation = await coordinator.EnterMutationAsync(id, cancellationToken).ConfigureAwait(false);
-        TaskReplyHistory history = TaskReplyHistory.Read(await events.ListTaskEventsAsync(id, cancellationToken: cancellationToken).ConfigureAwait(false));
+        TaskConversationSnapshot history = TaskConversationSnapshot.Project(
+            await events.ListTaskEventsAsync(id, cancellationToken: cancellationToken).ConfigureAwait(false));
         if (!history.ReplyQuestions.ContainsKey(replySeq))
         {
             return new(false, IsMissing: true);
         }
 
         string payload = JsonSerializer.Serialize(new { replySeq, feedback }, JsonDefaults.Web);
-        await coordinator.PublishEventAsync(id, TaskReplyHistory.FeedbackChanged, payload, cancellationToken).ConfigureAwait(false);
+        await coordinator.PublishEventAsync(id, TaskEventTypes.FeedbackChanged, payload, cancellationToken).ConfigureAwait(false);
         return new(true);
     }
 
@@ -366,21 +362,8 @@ public sealed class TaskService(ITaskRepository tasks, IFolderRepository folders
     /// <param name="id">任务编号。</param>
     /// <param name="cancellationToken">取消令牌。</param>
     /// <returns>成果文件列表；任务不存在时返回 <see langword="null"/>。</returns>
-    public async Task<IReadOnlyList<ArtifactInfo>?> ListArtifactsAsync(Guid id, CancellationToken cancellationToken = default)
-    {
-        if (await tasks.GetTaskAsync(id, cancellationToken).ConfigureAwait(false) is null)
-        {
-            return null;
-        }
-
-        IReadOnlyList<TaskEventRecord> history = await events.ListTaskEventsAsync(id, cancellationToken: cancellationToken).ConfigureAwait(false);
-        return history
-            .Where(record => record.EventType == nameof(ArtifactProducedEvent))
-            .Select(record => JsonSerializer.Deserialize<AgentRunEvent>(record.PayloadJson, JsonDefaults.Web))
-            .OfType<ArtifactProducedEvent>()
-            .Select(record => record.Artifact)
-            .ToArray();
-    }
+    public Task<IReadOnlyList<ArtifactInfo>?> ListArtifactsAsync(Guid id, CancellationToken cancellationToken = default) =>
+        this._artifactReader.ListAsync(id, cancellationToken);
 
     /// <summary>
     /// 在任务关联的文件夹中查找成果文件，并按需读取预览内容。
@@ -394,103 +377,8 @@ public sealed class TaskService(ITaskRepository tasks, IFolderRepository folders
     /// 为了防止越界访问，不会跟随文件夹内的符号链接。应用内只预览不超过 128 KiB 的 Markdown、纯文本和 CSV 文件，其他格式只返回路径交给系统默认应用打开。
     /// CSV 最多预览 100 行；如果某行格式异常无法解析，则直接返回原始文本。
     /// </remarks>
-    public async Task<TaskArtifactContent?> GetArtifactContentAsync(Guid id, string artifactId, bool preview, CancellationToken cancellationToken = default)
-    {
-        TaskRecord? task = await tasks.GetTaskAsync(id, cancellationToken).ConfigureAwait(false);
-        if (task is null)
-        {
-            return null;
-        }
-
-        IReadOnlyList<TaskEventRecord> history = await events.ListTaskEventsAsync(id, cancellationToken: cancellationToken).ConfigureAwait(false);
-        Guid? runFolderId = task.FolderId;
-        Guid? artifactFolderId = null;
-        ArtifactInfo? artifact = null;
-        foreach (TaskEventRecord record in history)
-        {
-            if (record.EventType == "UserMessageEvent")
-            {
-                runFolderId = ReadRunFolderId(record) ?? task.FolderId;
-            }
-            else if (record.EventType == nameof(ArtifactProducedEvent)
-                && JsonSerializer.Deserialize<AgentRunEvent>(record.PayloadJson, JsonDefaults.Web) is ArtifactProducedEvent produced
-                && produced.Artifact.Id == artifactId)
-            {
-                artifact = produced.Artifact;
-                artifactFolderId = runFolderId;
-            }
-        }
-
-        FolderInfo? folder = artifactFolderId is Guid folderId ? await folders.GetFolderAsync(folderId, cancellationToken).ConfigureAwait(false) : null;
-        if (artifact is null || folder is null)
-        {
-            return null;
-        }
-
-        try
-        {
-            string path = fileGuard.ResolveSafePath(folder.Path, artifact.RelativePath);
-            FileInfo file = new(path);
-            if (!file.Exists)
-            {
-                return null;
-            }
-
-            string root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder.Path));
-            for (FileSystemInfo? entry = file; entry is not null && entry.FullName != root;
-                 entry = entry is FileInfo currentFile ? currentFile.Directory : ((DirectoryInfo)entry).Parent)
-            {
-                if ((entry.Attributes & FileAttributes.ReparsePoint) != 0)
-                {
-                    return null;
-                }
-            }
-
-            const int MaxPreviewBytes = 128 * 1024;
-            string extension = file.Extension.ToLowerInvariant();
-            if (!preview || file.Length > MaxPreviewBytes || extension is not (".md" or ".markdown" or ".txt" or ".csv"))
-            {
-                return new(path);
-            }
-
-            byte[] buffer = new byte[MaxPreviewBytes + 1];
-            await using FileStream stream = File.OpenRead(path);
-            int length = await stream.ReadAtLeastAsync(buffer, buffer.Length, throwOnEndOfStream: false, cancellationToken).ConfigureAwait(false);
-            if (length > MaxPreviewBytes)
-            {
-                return new(path);
-            }
-
-            string text = Encoding.UTF8.GetString(buffer, 0, length).TrimStart('\uFEFF');
-            if (extension != ".csv")
-            {
-                return new(path, text);
-            }
-
-            using StringReader reader = new(text);
-            using Microsoft.VisualBasic.FileIO.TextFieldParser parser = new(reader);
-            parser.SetDelimiters(",");
-            List<string[]> rows = [];
-            try
-            {
-                while (!parser.EndOfData && rows.Count < 100)
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    rows.Add(parser.ReadFields() ?? []);
-                }
-            }
-            catch (Microsoft.VisualBasic.FileIO.MalformedLineException)
-            {
-                return new(path, text);
-            }
-
-            return new(path, Rows: rows);
-        }
-        catch (Exception exception) when (exception is ArgumentException or IOException or UnauthorizedAccessException or NotSupportedException)
-        {
-            return null;
-        }
-    }
+    public Task<TaskArtifactContent?> GetArtifactContentAsync(Guid id, string artifactId, bool preview, CancellationToken cancellationToken = default) =>
+        this._artifactReader.GetContentAsync(id, artifactId, preview, cancellationToken);
 
     /// <summary>
     /// 恢复任务执行期间产生的文件改动，将文件还原到修改或删除前的备份内容。
@@ -499,135 +387,6 @@ public sealed class TaskService(ITaskRepository tasks, IFolderRepository folders
     /// <param name="changeId">要恢复的单条改动编号；为 <see langword="null"/> 时一键恢复该任务下的全部未还原改动。</param>
     /// <param name="cancellationToken">取消令牌。</param>
     /// <returns>实际恢复的文件数量，或任务、文件夹缺失等失败原因。</returns>
-    public async Task<OperationResult<int>> RestoreAsync(Guid id, Guid? changeId, CancellationToken cancellationToken = default)
-    {
-        using TaskExecutionCoordinator.TaskMutation mutation = await coordinator.EnterMutationAsync(id, cancellationToken).ConfigureAwait(false);
-        TaskRecord? task = await tasks.GetTaskAsync(id, cancellationToken).ConfigureAwait(false);
-        if (task is null)
-        {
-            return new(0, IsMissing: true);
-        }
-
-        IReadOnlyList<TaskEventRecord> history = await events.ListTaskEventsAsync(id, cancellationToken: cancellationToken).ConfigureAwait(false);
-        if (task.FolderId is null && !history.Any(static item => ReadRunFolderId(item) is not null))
-        {
-            return new(0, PeonyErrors.TaskWorkspaceRequired);
-        }
-
-        Dictionary<Guid, Guid> owners = [];
-        foreach (TaskEventRecord item in history.Where(static item => item.EventType == FileChangeWorkspace))
-        {
-            using JsonDocument payload = JsonDocument.Parse(item.PayloadJson);
-            owners.Add(payload.RootElement.GetProperty("changeId").GetGuid(), payload.RootElement.GetProperty("folderId").GetGuid());
-        }
-
-        IReadOnlyList<FileChangeRecord> records = await changes.ListFileChangesAsync(id, cancellationToken).ConfigureAwait(false);
-        List<(Guid ChangeId, Guid FolderId)> targets = [];
-        foreach (FileChangeRecord record in records.Reverse().Where(record => !record.Restored && (changeId is null || record.Id == changeId)))
-        {
-            Guid? owner = owners.TryGetValue(record.Id, out Guid folderId) ? folderId : task.FolderId;
-            if (owner is not Guid targetFolderId)
-            {
-                return new(0, PeonyErrors.FolderNotFound, true);
-            }
-
-            targets.Add((record.Id, targetFolderId));
-        }
-
-        Dictionary<Guid, string> roots = [];
-        foreach (Guid folderId in targets.Select(static target => target.FolderId).Distinct())
-        {
-            FolderInfo? folder = await folders.GetFolderAsync(folderId, cancellationToken).ConfigureAwait(false);
-            if (folder is null)
-            {
-                return new(0, PeonyErrors.FolderNotFound, true);
-            }
-
-            roots.Add(folderId, folder.Path);
-        }
-
-        int restored = 0;
-        foreach ((Guid targetId, Guid folderId) in targets)
-        {
-            restored += await fileGuard.RestoreAsync(id, roots[folderId], targetId, cancellationToken).ConfigureAwait(false);
-        }
-
-        return new(restored);
-    }
-
-    internal sealed class TaskReplyHistory
-    {
-        internal const string RegenerationStarted = "ReplyRegenerationStartedEvent";
-        internal const string FeedbackChanged = "ReplyFeedbackChangedEvent";
-
-        internal long LatestQuestionSeq { get; private set; }
-        internal long? LatestOriginalReplySeq { get; private set; }
-        internal long LastExecutionSeq { get; private set; }
-        internal Dictionary<long, long> ReplyQuestions { get; } = [];
-        internal List<ChatMessage> Conversation { get; } = [];
-
-        internal static TaskReplyHistory Read(IReadOnlyList<TaskEventRecord> events)
-        {
-            TaskReplyHistory history = new();
-            StringBuilder text = new();
-            long? regeneratedQuestion = null;
-            foreach (TaskEventRecord record in events)
-            {
-                if (record.EventType == FeedbackChanged || IsWorkspaceMetadata(record))
-                {
-                    continue;
-                }
-
-                history.LastExecutionSeq = record.Seq;
-                switch (record.EventType)
-                {
-                    case "UserMessageEvent":
-                        regeneratedQuestion = null;
-                        text.Clear();
-                        history.LatestQuestionSeq = record.Seq;
-                        history.LatestOriginalReplySeq = null;
-                        history.Conversation.Add(new(ChatRole.User, ReadString(record, "content")));
-                        break;
-                    case RegenerationStarted:
-                        using (JsonDocument payload = JsonDocument.Parse(record.PayloadJson))
-                        {
-                            regeneratedQuestion = payload.RootElement.GetProperty("questionSeq").GetInt64();
-                        }
-
-                        text.Clear();
-                        break;
-                    case nameof(TextDeltaEvent):
-                        text.Append(ReadString(record, "delta"));
-                        break;
-                    case nameof(RunCompletedEvent):
-                        string reply = text.ToString();
-                        if (!string.IsNullOrWhiteSpace(reply))
-                        {
-                            history.ReplyQuestions.Add(record.Seq, regeneratedQuestion ?? history.LatestQuestionSeq);
-                            if (regeneratedQuestion is null)
-                            {
-                                history.LatestOriginalReplySeq = record.Seq;
-                                history.Conversation.Add(new(ChatRole.Assistant, reply));
-                            }
-                        }
-
-                        regeneratedQuestion = null;
-                        text.Clear();
-                        break;
-                    case nameof(RunFailedEvent):
-                        regeneratedQuestion = null;
-                        text.Clear();
-                        break;
-                }
-            }
-
-            return history;
-        }
-
-        private static string ReadString(TaskEventRecord record, string propertyName)
-        {
-            using JsonDocument payload = JsonDocument.Parse(record.PayloadJson);
-            return payload.RootElement.GetProperty(propertyName).GetString() ?? string.Empty;
-        }
-    }
+    public Task<OperationResult<int>> RestoreAsync(Guid id, Guid? changeId, CancellationToken cancellationToken = default) =>
+        this._fileRestorer.RestoreAsync(id, changeId, cancellationToken);
 }

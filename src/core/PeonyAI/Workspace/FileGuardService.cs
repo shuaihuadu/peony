@@ -113,11 +113,11 @@ public sealed class FileGuardService(IFileChangeRepository store, string checkpo
         if (events is not null)
         {
             IReadOnlyList<TaskEventRecord> history = await events.ListTaskEventsAsync(change.TaskId, cancellationToken: cancellationToken).ConfigureAwait(false);
-            TaskEventRecord? turn = history.LastOrDefault(static item => item.EventType == "UserMessageEvent");
-            if (turn is not null && TaskService.ReadRunFolderId(turn) is Guid folderId)
+            TaskEventRecord? turn = history.LastOrDefault(static item => item.EventType == TaskEventTypes.UserMessage);
+            if (turn is not null && TaskConversationSnapshot.ReadRunFolderId(turn) is Guid folderId)
             {
                 string payload = JsonSerializer.Serialize(new { changeId = change.Id, folderId }, JsonDefaults.Web);
-                await events.AppendTaskEventAsync(change.TaskId, TaskService.FileChangeWorkspace, payload, cancellationToken).ConfigureAwait(false);
+                await events.AppendTaskEventAsync(change.TaskId, TaskEventTypes.FileChangeWorkspace, payload, cancellationToken).ConfigureAwait(false);
             }
         }
 

@@ -146,18 +146,26 @@ export function HomeView() {
     }, [profilesQuery.data]);
 
     const allAgents = useMemo(() => {
-        const adapters = (agentsQuery.data?.adapters ?? []).map((item) => ({
-            id:
-                item.descriptor.id === "peony"
-                    ? "peony-agent"
-                    : item.descriptor.id,
-            name: item.descriptor.displayName,
-            desc: item.availability.isAvailable
-                ? item.descriptor.description
-                : (item.availability.message ?? t.common.unavailable),
-            available: item.availability.isAvailable,
-            color: item.descriptor.accentColor,
-        }));
+        const builtinCapabilities = (agentsQuery.data?.adapters ?? []).find(
+            (item) => item.descriptor.origin === "Builtin" || item.descriptor.origin === 0 || item.descriptor.id === "peony",
+        )?.descriptor.capabilities;
+        const adapters = (agentsQuery.data?.adapters ?? []).map((item) => {
+            const isBuiltin = item.descriptor.origin === "Builtin" || item.descriptor.origin === 0 || item.descriptor.id === "peony";
+            return {
+                id:
+                    item.descriptor.id === "peony"
+                        ? "peony-agent"
+                        : item.descriptor.id,
+                name: item.descriptor.displayName,
+                desc: item.availability.isAvailable
+                    ? item.descriptor.description
+                    : (item.availability.message ?? t.common.unavailable),
+                available: item.availability.isAvailable,
+                color: item.descriptor.accentColor,
+                supportsFolderlessChat: item.descriptor.capabilities?.supportsFolderlessChat ?? isBuiltin,
+                supportsReplyRegeneration: item.descriptor.capabilities?.supportsReplyRegeneration ?? isBuiltin,
+            };
+        });
         const userDefined = (agentsQuery.data?.userDefinedAgents ?? [])
             .filter(
                 (item) => !adapters.some((adapter) => adapter.id === item.id),
@@ -168,13 +176,17 @@ export function HomeView() {
                 desc: item.description,
                 available: true,
                 color: item.accentColor,
+                supportsFolderlessChat: builtinCapabilities?.supportsFolderlessChat ?? true,
+                supportsReplyRegeneration: builtinCapabilities?.supportsReplyRegeneration ?? true,
             }));
         return [...adapters, ...userDefined];
     }, [agentsQuery.data, t.common.unavailable]);
 
     const activeAgentId = activeTask?.agentId ?? draftAgentId;
+    const normalizedActiveAgentId =
+        activeAgentId === "peony" ? "peony-agent" : activeAgentId;
     const activeAgent =
-        allAgents.find((a) => a.id === activeAgentId) ?? allAgents[0];
+        allAgents.find((a) => a.id === normalizedActiveAgentId) ?? allAgents[0];
     const activeMode: ExecutionMode = activeTask
         ? normalizeMode(activeTask.executionMode)
         : draftMode;
@@ -280,10 +292,13 @@ export function HomeView() {
         : taskRunning ? t.home.taskExecuting
         : taskStatus === "queued" || sending ? t.home.taskStarting
         : "";
-    const supportsRegeneration = activeAgentId === "peony" || activeAgentId === "peony-agent" ||
-        (agentsQuery.data?.userDefinedAgents ?? []).some((agent) => agent.id === activeAgentId);
+    const isDefaultBuiltinAgent = normalizedActiveAgentId === "peony-agent";
+    const supportsRegeneration =
+        activeAgent?.supportsReplyRegeneration ?? isDefaultBuiltinAgent;
+    const supportsFolderlessChat =
+        activeAgent?.supportsFolderlessChat ?? isDefaultBuiltinAgent;
     const canChooseFolder = !selectedTaskId || Boolean(activeTask);
-    const canClearFolder = !activeTask || supportsRegeneration;
+    const canClearFolder = !activeTask || supportsFolderlessChat;
 
     useEffect(() => {
         if (scrollRef.current) {
@@ -338,7 +353,7 @@ export function HomeView() {
     const handleSend = async () => {
         const trimmed = prompt.trim();
         if (!trimmed || isExecuting || sending || savingWorkspace || (selectedTaskId && !activeTask)) return;
-        if (!activeFolderId && !supportsRegeneration) {
+        if (!activeFolderId && !supportsFolderlessChat) {
             showToast(t.home.agentNeedsFolder);
             return;
         }

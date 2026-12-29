@@ -43,27 +43,16 @@ public sealed class GithubCopilotAgentAdapter(IApprovalPolicy approvalPolicy) : 
     }
 
     /// <inheritdoc />
-    public async IAsyncEnumerable<AgentRunEvent> RunAsync(
+    public IAsyncEnumerable<AgentRunEvent> RunAsync(
         AgentRunRequest request,
-        [EnumeratorCancellation] CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(request);
-        AgentAvailability availability = await this.CheckAvailabilityAsync(cancellationToken).ConfigureAwait(false);
-        if (!availability.IsAvailable)
-        {
-            yield return new RunFailedEvent("runtime_unavailable", availability.Message ?? "Copilot SDK runtime is unavailable.");
-            yield break;
-        }
-
-        Channel<AgentRunEvent> channel = Channel.CreateUnbounded<AgentRunEvent>();
-        Task runTask = Task.Run(() => this.RunWithSdkAsync(request, channel.Writer, cancellationToken), CancellationToken.None);
-
-        await foreach (AgentRunEvent evt in channel.Reader.ReadAllAsync(cancellationToken).ConfigureAwait(false))
-        {
-            yield return evt;
-        }
-
-        await runTask.ConfigureAwait(false);
+        return AgentStreamRunner.RunWithAvailabilityCheckAsync(
+            this,
+            request,
+            "Copilot SDK runtime is unavailable.",
+            (writer, token) => this.RunWithSdkAsync(request, writer, token),
+            cancellationToken);
     }
 
     private async Task RunWithSdkAsync(

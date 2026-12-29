@@ -26,103 +26,16 @@ public sealed class ChatClientFactory(ModelConnectionResolver connectionResolver
     internal static (ErrorDescriptor Error, string Message)? GetConfigurationError(ModelProviderConfig config)
     {
         ArgumentNullException.ThrowIfNull(config);
-        if (!Enum.IsDefined(config.ApiFormat) || !Enum.IsDefined(config.EndpointType) || !Enum.IsDefined(config.AuthenticationMethod))
+        if (!Enum.IsDefined(config.ApiFormat)
+            || !Enum.IsDefined(config.EndpointType)
+            || !Enum.IsDefined(config.AuthenticationMethod)
+            || !ModelEndpointRuleRegistry.TryGet(config.EndpointType, out IModelEndpointRule rule))
         {
             return (PeonyErrors.UnsupportedModelProvider, "Unsupported provider type or authentication method.");
         }
 
-        if (config.EndpointType != ModelEndpointType.Custom && config.EndpointType != ModelEndpointType.Azure
-            && (config.EndpointType == ModelEndpointType.OpenAI && config.ApiFormat is not (ModelApiFormat.OpenAIChatCompletions or ModelApiFormat.OpenAIResponses)
-                || config.EndpointType == ModelEndpointType.Anthropic && config.ApiFormat != ModelApiFormat.AnthropicMessages
-                || config.EndpointType == ModelEndpointType.Google && config.ApiFormat != ModelApiFormat.GeminiGenerateContent))
-        {
-            return (PeonyErrors.UnsupportedModelProvider, "The API format is not supported by the selected endpoint type.");
-        }
-
-        if (config.EndpointType != ModelEndpointType.Azure)
-        {
-            if (config.AuthenticationMethod is not (ModelAuthenticationMethod.ApiKey or ModelAuthenticationMethod.None)
-                || config.TenantId is not null || config.ClientId is not null || config.SubscriptionId is not null)
-            {
-                return (PeonyErrors.UnsupportedEntraAuthentication, "Entra authentication is only available for Azure endpoints.");
-            }
-
-            if (config.AuthenticationMethod == ModelAuthenticationMethod.None
-                && (config.EndpointType != ModelEndpointType.Custom || config.ApiFormat == ModelApiFormat.GeminiGenerateContent))
-            {
-                return (PeonyErrors.UnsupportedModelProvider, "None authentication is supported only by custom OpenAI or Anthropic endpoints.");
-            }
-
-            if (config.EndpointType == ModelEndpointType.Custom && string.IsNullOrWhiteSpace(config.BaseUrl))
-            {
-                return (PeonyErrors.UnsupportedModelProvider, "Custom endpoint URL is required.");
-            }
-
-            if (config.BaseUrl is not null && (!Uri.TryCreate(config.BaseUrl, UriKind.Absolute, out Uri? customEndpoint)
-                || customEndpoint.Scheme is not ("http" or "https") || !string.IsNullOrEmpty(customEndpoint.UserInfo)
-                || !string.IsNullOrEmpty(customEndpoint.Query) || !string.IsNullOrEmpty(customEndpoint.Fragment)))
-            {
-                return (PeonyErrors.UnsupportedModelProvider, "Endpoint must be an HTTP(S) URL without credentials, query or fragment.");
-            }
-
-            return null;
-        }
-
-        if (config.ApiFormat == ModelApiFormat.GeminiGenerateContent || config.AuthenticationMethod == ModelAuthenticationMethod.None)
-        {
-            return (PeonyErrors.UnsupportedModelProvider, "Azure does not support this API format and authentication combination.");
-        }
-
-        if (!Uri.TryCreate(config.BaseUrl, UriKind.Absolute, out Uri? endpoint)
-            || endpoint.Scheme != Uri.UriSchemeHttps || !string.IsNullOrEmpty(endpoint.UserInfo)
-            || endpoint.AbsolutePath != "/" || !string.IsNullOrEmpty(endpoint.Query) || !string.IsNullOrEmpty(endpoint.Fragment))
-        {
-            return (PeonyErrors.InvalidAzureEndpoint, "Azure OpenAI requires an HTTPS resource endpoint without a path, query or credentials.");
-        }
-
-        if (config.AuthenticationMethod == ModelAuthenticationMethod.DefaultAzureCredential)
-        {
-            if (!IsPublicAzureResource(endpoint))
-            {
-                return (PeonyErrors.InvalidAzureEndpoint, "Default Azure credentials require an official public Azure resource endpoint on the default HTTPS port.");
-            }
-
-            if (config.TenantId is not null || config.ClientId is not null || config.SubscriptionId is not null)
-            {
-                return (PeonyErrors.UnsupportedModelProvider, "Default Azure credentials do not accept explicit tenant, client or subscription IDs.");
-            }
-        }
-
-        if (string.IsNullOrWhiteSpace(config.DefaultModel))
-        {
-            return (PeonyErrors.DeploymentRequired, "Azure OpenAI deployment name is required.");
-        }
-
-        if (config.AuthenticationMethod == ModelAuthenticationMethod.ClientSecret
-            && (!Guid.TryParse(config.TenantId, out _) || !Guid.TryParse(config.ClientId, out _)))
-        {
-            return (PeonyErrors.InvalidClientIdentity, "Client Secret authentication requires valid tenant and client IDs.");
-        }
-
-        if (config.AuthenticationMethod == ModelAuthenticationMethod.AzureCli && config.TenantId is not null
-            && !Guid.TryParse(config.TenantId, out _))
-        {
-            return (PeonyErrors.InvalidTenantId, "Azure CLI tenant ID must be a GUID when specified.");
-        }
-
-        if (config.SubscriptionId is not null
-            && (config.AuthenticationMethod != ModelAuthenticationMethod.AzureCli || !Guid.TryParse(config.SubscriptionId, out _)))
-        {
-            return (PeonyErrors.InvalidSubscriptionId, "A valid subscription ID is only available for Azure CLI authentication.");
-        }
-
-        return null;
+        return rule.Validate(config);
     }
-
-    private static bool IsPublicAzureResource(Uri endpoint) => endpoint.IsDefaultPort && endpoint.HostNameType == UriHostNameType.Dns
-        && (endpoint.IdnHost.EndsWith(".openai.azure.com", StringComparison.OrdinalIgnoreCase)
-            || endpoint.IdnHost.EndsWith(".cognitiveservices.azure.com", StringComparison.OrdinalIgnoreCase)
-            || endpoint.IdnHost.EndsWith(".services.ai.azure.com", StringComparison.OrdinalIgnoreCase));
 
     /// <summary>
     /// 清除指定提供方在所有策略中的客户端与令牌缓存引用。

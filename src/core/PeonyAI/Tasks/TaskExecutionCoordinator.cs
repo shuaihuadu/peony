@@ -2,7 +2,6 @@
 
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
-using TaskReplyHistory = PeonyAI.TaskService.TaskReplyHistory;
 
 namespace PeonyAI;
 
@@ -74,12 +73,12 @@ public sealed class TaskExecutionCoordinator(
             adapter is null ? null : token => this.PrepareWorkspaceRunAsync(request, adapter, token), onTextDelta, cancellationToken);
     }
 
-    internal bool StartTextChat(Guid taskId, string agentId, string prompt, PeonyAgentAdapter adapter, string? providerId, string? modelId)
+    internal bool StartTextChat(Guid taskId, string agentId, string prompt, ITextChatAgentAdapter adapter, string? providerId, string? modelId)
     {
         return this.TryStartRun(taskId, prompt, null, agentId, async token =>
         {
-            TaskReplyHistory history = TaskReplyHistory.Read(await events.ListTaskEventsAsync(taskId, cancellationToken: token).ConfigureAwait(false));
-            return adapter.RunTextAsync(providerId, modelId, history.Conversation, token);
+            TaskConversationSnapshot snapshot = TaskConversationSnapshot.Project(await events.ListTaskEventsAsync(taskId, cancellationToken: token).ConfigureAwait(false));
+            return adapter.RunTextAsync(providerId, modelId, snapshot.Conversation, token);
         }, null, default) is not null;
     }
 
@@ -87,15 +86,15 @@ public sealed class TaskExecutionCoordinator(
         AgentRunRequest request, IAgentAdapter adapter, Guid folderId, Guid? originalFolderId, CancellationToken cancellationToken = default)
     {
         IReadOnlyList<TaskEventRecord> records = await events.ListTaskEventsAsync(request.TaskId, cancellationToken: cancellationToken).ConfigureAwait(false);
-        if (adapter is PeonyAgentAdapter peony)
+        if (adapter is IConversationHistoryAgentAdapter historyAdapter)
         {
-            TaskReplyHistory history = TaskReplyHistory.Read(records);
-            history.Conversation.RemoveAt(history.Conversation.Count - 1);
+            TaskConversationSnapshot snapshot = TaskConversationSnapshot.Project(records, originalFolderId);
+            snapshot.Conversation.RemoveAt(snapshot.Conversation.Count - 1);
             request = await this.ResolveRunEnvironmentAsync(request, adapter, cancellationToken).ConfigureAwait(false);
-            return peony.RunWorkspaceAsync(request, history.Conversation, cancellationToken);
+            return historyAdapter.RunWithHistoryAsync(request, snapshot.Conversation, cancellationToken);
         }
 
-        (string? sessionId, bool changedWorkspace) = ReadWorkspaceSession(records, folderId, originalFolderId);
+        (string? sessionId, bool changedWorkspace) = TaskConversationSnapshot.ReadWorkspaceSession(records, folderId, originalFolderId);
         if (!adapter.Descriptor.Capabilities.SupportsSessionResume)
         {
             sessionId = null;
@@ -103,10 +102,10 @@ public sealed class TaskExecutionCoordinator(
 
         if (sessionId is null)
         {
-            TaskReplyHistory history = TaskReplyHistory.Read(records);
-            if (history.Conversation.Count > 1)
+            TaskConversationSnapshot snapshot = TaskConversationSnapshot.Project(records, originalFolderId);
+            if (snapshot.Conversation.Count > 1)
             {
-                string transcript = JsonSerializer.Serialize(history.Conversation.Take(history.Conversation.Count - 1).Select(static message => new
+                string transcript = JsonSerializer.Serialize(snapshot.Conversation.Take(snapshot.Conversation.Count - 1).Select(static message => new
                 {
                     role = message.Role.Value,
                     text = message.Text,
@@ -122,43 +121,6 @@ public sealed class TaskExecutionCoordinator(
 
         request = request with { ExternalSessionId = sessionId, RequiresSingleUseApprovals = true };
         return await this.PrepareWorkspaceRunAsync(request, adapter, cancellationToken).ConfigureAwait(false);
-    }
-
-    private static (string? SessionId, bool ChangedWorkspace) ReadWorkspaceSession(
-        IReadOnlyList<TaskEventRecord> records, Guid folderId, Guid? originalFolderId)
-    {
-        Guid? previousFolderId = originalFolderId;
-        Guid? boundFolderId = null;
-        string? boundSessionId = null;
-        int currentMessage = records.Count - 1;
-        while (currentMessage >= 0 && records[currentMessage].EventType != "UserMessageEvent")
-        {
-            currentMessage--;
-        }
-
-        for (int index = 0; index < currentMessage; index++)
-        {
-            TaskEventRecord record = records[index];
-            if (record.EventType == "UserMessageEvent")
-            {
-                using JsonDocument payload = JsonDocument.Parse(record.PayloadJson);
-                previousFolderId = payload.RootElement.TryGetProperty("workspaceFolderId", out JsonElement folder) && folder.ValueKind == JsonValueKind.String
-                    ? folder.GetGuid()
-                    : originalFolderId;
-            }
-            else if (record.EventType == nameof(SessionBoundEvent))
-            {
-                using JsonDocument payload = JsonDocument.Parse(record.PayloadJson);
-                if (payload.RootElement.TryGetProperty("externalSessionId", out JsonElement session))
-                {
-                    boundSessionId = session.GetString();
-                    boundFolderId = previousFolderId;
-                }
-            }
-        }
-
-        bool changedWorkspace = folderId != previousFolderId;
-        return (!changedWorkspace && folderId == boundFolderId ? boundSessionId : null, changedWorkspace);
     }
 
     private async ValueTask<IAsyncEnumerable<AgentRunEvent>> PrepareWorkspaceRunAsync(
@@ -226,7 +188,7 @@ public sealed class TaskExecutionCoordinator(
     }
 
     internal async Task<bool> TryStartRegenerationAsync(
-        Guid taskId, TaskReplyHistory history, PeonyAgentAdapter adapter, string? providerId, string? modelId,
+        Guid taskId, TaskConversationSnapshot history, ITextChatAgentAdapter adapter, string? providerId, string? modelId,
         CancellationToken cancellationToken = default)
     {
         ActiveRun run = new(true);
@@ -240,7 +202,7 @@ public sealed class TaskExecutionCoordinator(
         try
         {
             IReadOnlyList<TaskEventRecord> newer = await events.ListTaskEventsAsync(taskId, history.LastExecutionSeq, cancellationToken).ConfigureAwait(false);
-            if (newer.Any(item => item.EventType != TaskReplyHistory.FeedbackChanged && !TaskService.IsWorkspaceMetadata(item)))
+            if (newer.Any(item => !TaskEventTypes.IsNonExecutionMetadata(item)))
             {
                 return false;
             }
@@ -332,7 +294,7 @@ public sealed class TaskExecutionCoordinator(
                         boundary = fullHistory.LastOrDefault(IsReplyBoundary);
                     }
 
-                    if (boundary?.EventType == TaskReplyHistory.RegenerationStarted)
+                    if (boundary?.EventType == TaskEventTypes.RegenerationStarted)
                     {
                         await this.FinishInterruptedRegenerationAsync(taskId, boundary.Seq, cancellationToken).ConfigureAwait(false);
                     }
@@ -365,7 +327,7 @@ public sealed class TaskExecutionCoordinator(
     }
 
     private static bool IsReplyBoundary(TaskEventRecord record) => record.EventType is
-        "UserMessageEvent" or nameof(RunCompletedEvent) or nameof(RunFailedEvent) or TaskReplyHistory.RegenerationStarted;
+        TaskEventTypes.UserMessage or nameof(RunCompletedEvent) or nameof(RunFailedEvent) or TaskEventTypes.RegenerationStarted;
 
     private async Task FinishInterruptedRegenerationAsync(Guid taskId, long markerSeq, CancellationToken cancellationToken)
     {
@@ -497,13 +459,13 @@ public sealed class TaskExecutionCoordinator(
         }
     }
 
-    private async Task ExecuteRegenerationAsync(Guid taskId, TaskReplyHistory history, PeonyAgentAdapter adapter, string? providerId, string? modelId, ActiveRun run)
+    private async Task ExecuteRegenerationAsync(Guid taskId, TaskConversationSnapshot history, ITextChatAgentAdapter adapter, string? providerId, string? modelId, ActiveRun run)
     {
         long start = Stopwatch.GetTimestamp();
         try
         {
             string payload = JsonSerializer.Serialize(new { questionSeq = history.LatestQuestionSeq }, JsonDefaults.Web);
-            await this.PublishEventAsync(taskId, TaskReplyHistory.RegenerationStarted, payload, CancellationToken.None).ConfigureAwait(false);
+            await this.PublishEventAsync(taskId, TaskEventTypes.RegenerationStarted, payload, CancellationToken.None).ConfigureAwait(false);
             RunCompletedEvent? completion = null;
             await foreach (AgentRunEvent item in adapter.RunTextAsync(providerId, modelId, history.Conversation, run.Token).ConfigureAwait(false))
             {

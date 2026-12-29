@@ -96,17 +96,12 @@ public sealed class AcpAgentAdapter : IAgentAdapter
             yield break;
         }
 
-        Channel<AgentRunEvent> channel = Channel.CreateUnbounded<AgentRunEvent>();
-        Task runTask = Task.Run(
-            () => this.ExecuteAcpSessionAsync(executable, request, channel.Writer, cancellationToken),
-            CancellationToken.None);
-
-        await foreach (AgentRunEvent evt in channel.Reader.ReadAllAsync(cancellationToken).ConfigureAwait(false))
+        await foreach (AgentRunEvent evt in AgentStreamRunner.StreamAsync(
+            (writer, token) => this.ExecuteAcpSessionAsync(executable, request, writer, token),
+            cancellationToken).ConfigureAwait(false))
         {
             yield return evt;
         }
-
-        await runTask.ConfigureAwait(false);
     }
 
     /// <summary>

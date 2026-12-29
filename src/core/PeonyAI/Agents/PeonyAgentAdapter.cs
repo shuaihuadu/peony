@@ -25,7 +25,7 @@ public sealed class PeonyAgentAdapter(
     string? agentName = null,
     string? instructions = null,
     IReadOnlyList<string>? skillIds = null,
-    PeonyMcpTools? mcpTools = null) : IAgentAdapter
+    PeonyMcpTools? mcpTools = null) : IAgentAdapter, ITextChatAgentAdapter, IConversationHistoryAgentAdapter
 {
     private const int MaxContextFileBytes = 32 * 1024;
     private readonly TimeProvider _timeProvider = timeProvider ?? TimeProvider.System;
@@ -39,7 +39,7 @@ public sealed class PeonyAgentAdapter(
         "默认内置智能体，基于 Microsoft Agent Framework 实现",
         AgentOrigin.Builtin,
         "#5a45c6",
-        new AgentCapabilities(true, true, true, true));
+        new AgentCapabilities(true, true, true, true, SupportsFolderlessChat: true, SupportsReplyRegeneration: true));
 
     /// <inheritdoc />
     public AgentDescriptor Descriptor => descriptorInstance;
@@ -52,9 +52,10 @@ public sealed class PeonyAgentAdapter(
 
     /// <inheritdoc />
     public IAsyncEnumerable<AgentRunEvent> RunAsync(AgentRunRequest request, CancellationToken cancellationToken = default) =>
-        this.RunWorkspaceAsync(request, [], cancellationToken);
+        this.RunWithHistoryAsync(request, [], cancellationToken);
 
-    internal async IAsyncEnumerable<AgentRunEvent> RunWorkspaceAsync(
+    /// <inheritdoc />
+    public async IAsyncEnumerable<AgentRunEvent> RunWithHistoryAsync(
         AgentRunRequest request, IReadOnlyList<ChatMessage> conversation,
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
@@ -167,7 +168,8 @@ public sealed class PeonyAgentAdapter(
         }
     }
 
-    internal async IAsyncEnumerable<AgentRunEvent> RunTextAsync(
+    /// <inheritdoc />
+    public async IAsyncEnumerable<AgentRunEvent> RunTextAsync(
         string? providerId, string? requestedModel, IReadOnlyList<ChatMessage> conversation,
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {

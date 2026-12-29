@@ -35,12 +35,22 @@ export type ReplyFeedback = "like" | "dislike" | "none";
 export type McpTransportType = "Stdio" | "Http";
 export type ApprovalAction = "AllowOnce" | "AllowSession" | "Deny";
 
+export interface AgentCapabilities {
+    supportsStreaming: boolean;
+    supportsApproval: boolean;
+    supportsSessionResume: boolean;
+    supportsCustomInstructions: boolean;
+    supportsFolderlessChat?: boolean;
+    supportsReplyRegeneration?: boolean;
+}
+
 export interface AgentDescriptor {
     id: string;
     displayName: string;
     description: string;
     origin: AgentOrigin | number;
     accentColor: string;
+    capabilities?: AgentCapabilities;
 }
 
 export interface AgentAvailability {

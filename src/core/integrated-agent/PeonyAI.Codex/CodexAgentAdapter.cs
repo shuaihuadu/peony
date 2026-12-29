@@ -35,27 +35,16 @@ public sealed class CodexAgentAdapter(
     }
 
     /// <inheritdoc />
-    public async IAsyncEnumerable<AgentRunEvent> RunAsync(
+    public IAsyncEnumerable<AgentRunEvent> RunAsync(
         AgentRunRequest request,
-        [EnumeratorCancellation] CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(request);
-        AgentAvailability availability = await this.CheckAvailabilityAsync(cancellationToken).ConfigureAwait(false);
-        if (!availability.IsAvailable)
-        {
-            yield return new RunFailedEvent("runtime_unavailable", availability.Message ?? "Codex CLI is not installed.");
-            yield break;
-        }
-
-        System.Threading.Channels.Channel<AgentRunEvent> channel = System.Threading.Channels.Channel.CreateUnbounded<AgentRunEvent>();
-        Task runTask = Task.Run(() => this.RunAppServerAsync(request, channel.Writer, cancellationToken), CancellationToken.None);
-
-        await foreach (AgentRunEvent evt in channel.Reader.ReadAllAsync(cancellationToken).ConfigureAwait(false))
-        {
-            yield return evt;
-        }
-
-        await runTask.ConfigureAwait(false);
+        return AgentStreamRunner.RunWithAvailabilityCheckAsync(
+            this,
+            request,
+            "Codex CLI is not installed.",
+            (writer, token) => this.RunAppServerAsync(request, writer, token),
+            cancellationToken);
     }
 
     private async Task RunAppServerAsync(

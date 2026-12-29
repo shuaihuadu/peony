@@ -9,9 +9,11 @@ public sealed class ModelConnectionResolver(IModelSecretStore secretStore, IEnum
 {
     private readonly IReadOnlyDictionary<ModelAuthenticationMethod, IModelAuthenticationStrategy> _strategies = strategies.ToDictionary(strategy => strategy.AuthenticationMethod);
 
-    /// <summary>解析模型连接。</summary>
-    /// <param name="config">非敏感配置。</param>
-    /// <returns>进程内连接上下文。</returns>
+    /// <summary>
+    /// 组合平台端点规则、认证策略与进程内密钥，生成本次请求使用的连接上下文。
+    /// </summary>
+    /// <param name="config">非敏感的模型提供方配置。</param>
+    /// <returns>供协议客户端使用的进程内连接上下文。</returns>
     public ModelConnectionContext Resolve(ModelProviderConfig config)
     {
         ChatClientFactory.ValidateConfiguration(config);
@@ -20,18 +22,12 @@ public sealed class ModelConnectionResolver(IModelSecretStore secretStore, IEnum
             throw new NotSupportedException($"Authentication strategy is not registered: {config.AuthenticationMethod}.");
         }
 
-        string? defaultUrl = config.EndpointType switch
+        if (!ModelEndpointRuleRegistry.TryGet(config.EndpointType, out IModelEndpointRule rule))
         {
-            ModelEndpointType.OpenAI => "https://api.openai.com/v1/",
-            ModelEndpointType.Anthropic => "https://api.anthropic.com/",
-            ModelEndpointType.Google => "https://generativelanguage.googleapis.com/",
-            _ => null,
-        };
-        string baseUrl = config.BaseUrl ?? defaultUrl ?? throw new InvalidOperationException("Endpoint URL is required.");
-        Uri endpoint = config.EndpointType == ModelEndpointType.Azure
-            ? new Uri(new Uri(baseUrl.TrimEnd('/') + "/"), config.ApiFormat == ModelApiFormat.AnthropicMessages ? "anthropic/" : "openai/v1/")
-            : new Uri(config.ApiFormat == ModelApiFormat.AnthropicMessages
-                ? ClaudeMessagesChatClientProvider.NormalizeAnthropicBaseUrl(baseUrl) + "/" : baseUrl.TrimEnd('/') + "/");
+            throw new NotSupportedException($"Endpoint rule is not registered: {config.EndpointType}.");
+        }
+
+        Uri endpoint = rule.ResolveEndpoint(config);
         return new ModelConnectionContext(config, endpoint, strategy.Resolve(config, secretStore.GetSecret(config.Id)));
     }
 
