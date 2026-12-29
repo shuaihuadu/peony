@@ -12,9 +12,18 @@ namespace PeonyAI;
 /// <param name="folders">文件夹仓储。</param>
 /// <param name="settings">应用设置存储。</param>
 /// <param name="logger">记录身份和默认工作空间变更。</param>
-public sealed class WorkspaceService(IProfileRepository profiles, IFolderRepository folders, IAppSettingsStore settings, ILogger<WorkspaceService> logger) : IDisposable
+/// <param name="fallbackWorkspacePath">未设置或已失效时的系统内置默认工作区路径；为空时不自动回退。</param>
+public sealed class WorkspaceService(
+    IProfileRepository profiles,
+    IFolderRepository folders,
+    IAppSettingsStore settings,
+    ILogger<WorkspaceService> logger,
+    string? fallbackWorkspacePath = null) : IDisposable
 {
     private readonly SemaphoreSlim _profileUpdateLock = new(1, 1);
+    private readonly string? _fallbackWorkspacePath = string.IsNullOrWhiteSpace(fallbackWorkspacePath)
+        ? null
+        : Path.GetFullPath(fallbackWorkspacePath.Trim());
 
     /// <summary>
     /// 创建不输出运行日志的工作空间服务。
@@ -22,8 +31,13 @@ public sealed class WorkspaceService(IProfileRepository profiles, IFolderReposit
     /// <param name="profiles">用户身份仓储。</param>
     /// <param name="folders">文件夹仓储。</param>
     /// <param name="settings">应用设置存储。</param>
-    public WorkspaceService(IProfileRepository profiles, IFolderRepository folders, IAppSettingsStore settings)
-        : this(profiles, folders, settings, NullLogger<WorkspaceService>.Instance)
+    /// <param name="fallbackWorkspacePath">未设置或已失效时的系统内置默认工作区路径；为空时不自动回退。</param>
+    public WorkspaceService(
+        IProfileRepository profiles,
+        IFolderRepository folders,
+        IAppSettingsStore settings,
+        string? fallbackWorkspacePath = null)
+        : this(profiles, folders, settings, NullLogger<WorkspaceService>.Instance, fallbackWorkspacePath)
     {
     }
 
@@ -65,70 +79,73 @@ public sealed class WorkspaceService(IProfileRepository profiles, IFolderReposit
     }
 
     /// <summary>
-    /// 查找当前仍可正常访问的默认工作空间文件夹。
+    /// 查找当前仍可正常访问的默认工作空间文件夹；未配置或原目录不可用且配置了内置路径时，自动初始化并返回内置默认工作区。
     /// </summary>
     /// <param name="cancellationToken">取消令牌。</param>
-    /// <returns>可用的默认文件夹；未设置、设置损坏或文件夹已被删除时返回 <see langword="null"/>。</returns>
+    /// <returns>可用的默认文件夹；未配置内置回退路径且当前设置不可用时返回 <see langword="null"/>。</returns>
     /// <remarks>如果数据库里的原记录已被删除，但设置里保存的本地路径仍存在，会自动重新登记该文件夹。</remarks>
     public async Task<FolderInfo?> GetDefaultWorkspaceAsync(CancellationToken cancellationToken = default)
     {
         string? raw = await settings.GetSettingAsync("default_workspace", cancellationToken).ConfigureAwait(false);
-        if (string.IsNullOrWhiteSpace(raw))
+        if (!string.IsNullOrWhiteSpace(raw))
         {
-            return null;
-        }
-
-        try
-        {
-            using JsonDocument doc = JsonDocument.Parse(raw);
-            JsonElement root = doc.RootElement;
-            if (root.ValueKind != JsonValueKind.Object)
+            try
             {
-                return null;
-            }
-
-            string? folderIdStr = root.TryGetProperty("folderId", out JsonElement idProp) && idProp.ValueKind == JsonValueKind.String
-                ? idProp.GetString()
-                : null;
-            if (Guid.TryParse(folderIdStr, out Guid folderId))
-            {
-                FolderInfo? folder = await folders.GetFolderAsync(folderId, cancellationToken).ConfigureAwait(false);
-                if (folder is not null && Directory.Exists(folder.Path))
+                using JsonDocument doc = JsonDocument.Parse(raw);
+                JsonElement root = doc.RootElement;
+                if (root.ValueKind == JsonValueKind.Object)
                 {
-                    return folder;
+                    string? folderIdStr = root.TryGetProperty("folderId", out JsonElement idProp) && idProp.ValueKind == JsonValueKind.String
+                        ? idProp.GetString()
+                        : null;
+                    if (Guid.TryParse(folderIdStr, out Guid folderId))
+                    {
+                        FolderInfo? folder = await folders.GetFolderAsync(folderId, cancellationToken).ConfigureAwait(false);
+                        if (folder is not null && Directory.Exists(folder.Path))
+                        {
+                            return folder;
+                        }
+                    }
+
+                    string? savedPath = root.TryGetProperty("path", out JsonElement pathProp) && pathProp.ValueKind == JsonValueKind.String
+                        ? pathProp.GetString()
+                        : null;
+                    if (!string.IsNullOrWhiteSpace(savedPath) && Directory.Exists(savedPath))
+                    {
+                        return await this.SaveFolderAsync(savedPath, null, cancellationToken).ConfigureAwait(false);
+                    }
                 }
             }
-
-            string? savedPath = root.TryGetProperty("path", out JsonElement pathProp) && pathProp.ValueKind == JsonValueKind.String
-                ? pathProp.GetString()
-                : null;
-            if (!string.IsNullOrWhiteSpace(savedPath) && Directory.Exists(savedPath))
+            catch (JsonException)
             {
-                return await this.SaveFolderAsync(savedPath, null, cancellationToken).ConfigureAwait(false);
+                // 设置内容损坏时继续尝试回退到内置默认工作区。
             }
         }
-        catch (JsonException)
+
+        if (this._fallbackWorkspacePath is null)
         {
             return null;
         }
 
-        return null;
+        Directory.CreateDirectory(this._fallbackWorkspacePath);
+        FolderInfo fallback = await this.SaveFolderAsync(this._fallbackWorkspacePath, null, cancellationToken).ConfigureAwait(false);
+        string fallbackPayload = JsonSerializer.Serialize(new { folderId = fallback.Id.ToString("D"), path = fallback.Path });
+        await settings.SetSettingAsync("default_workspace", fallbackPayload, cancellationToken).ConfigureAwait(false);
+        return fallback;
     }
 
     /// <summary>
-    /// 设置或清除默认工作空间文件夹。
+    /// 修改默认工作空间文件夹（默认工作区不允许删除或清空）。
     /// </summary>
-    /// <param name="path">本机已有文件夹路径；为空或仅含空白时会清除默认设置。</param>
+    /// <param name="path">本机已有文件夹路径；为空时返回参数错误。</param>
     /// <param name="cancellationToken">取消令牌。</param>
-    /// <returns>设置成功时返回文件夹信息，清除成功时不返回文件夹，路径不存在时返回失败原因。</returns>
+    /// <returns>设置成功时返回文件夹信息，路径为空或不存在时返回失败原因。</returns>
     /// <remarks>会先登记文件夹再保存默认设置；如果后一步保存失败，前面已登记的文件夹记录不会被撤销。</remarks>
     public async Task<OperationResult<FolderInfo>> SetDefaultWorkspaceAsync(string? path, CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(path))
         {
-            await settings.SetSettingAsync("default_workspace", "{}", cancellationToken).ConfigureAwait(false);
-            logger.LogInformation("The default workspace was cleared.");
-            return new(null);
+            return new(null, PeonyErrors.FolderPathRequired);
         }
 
         string fullPath = Path.GetFullPath(path.Trim());

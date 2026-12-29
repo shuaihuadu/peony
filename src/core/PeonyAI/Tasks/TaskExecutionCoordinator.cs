@@ -133,6 +133,16 @@ public sealed class TaskExecutionCoordinator(
     private async ValueTask<IAsyncEnumerable<AgentRunEvent>> PrepareWorkspaceRunAsync(
         AgentRunRequest request, IAgentAdapter adapter, CancellationToken cancellationToken = default)
     {
+        if (adapter is not IConversationHistoryAgentAdapter
+            && request.ContextFiles is { Count: > 0 } files)
+        {
+            string fileList = string.Join('\n', files.Where(static f => !string.IsNullOrWhiteSpace(f)).Select(static f => $"- {f}"));
+            if (!string.IsNullOrEmpty(fileList))
+            {
+                request = request with { Prompt = $"Referenced files:\n{fileList}\n\nUser request:\n{request.Prompt}" };
+            }
+        }
+
         request = await this.ResolveRunEnvironmentAsync(request, adapter, cancellationToken).ConfigureAwait(false);
         return adapter.RunAsync(request, cancellationToken);
     }

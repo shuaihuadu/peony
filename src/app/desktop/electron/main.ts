@@ -270,6 +270,21 @@ const registerIpcHandlers = (): void => {
     );
 
     ipcMain.handle(
+        "peonyai:select-files",
+        async (
+            _event,
+            options?: { defaultPath?: string; title?: string },
+        ): Promise<string[]> => {
+            const result = await dialog.showOpenDialog({
+                title: options?.title,
+                defaultPath: options?.defaultPath || undefined,
+                properties: ["openFile", "multiSelections", "showHiddenFiles"],
+            });
+            return result.canceled ? [] : result.filePaths;
+        },
+    );
+
+    ipcMain.handle(
         "peonyai:open-task-artifact",
         async (_event, taskId: string, artifactId: string): Promise<boolean> => {
             if (typeof taskId !== "string" || typeof artifactId !== "string" || !taskId || !artifactId) return false;

@@ -1100,6 +1100,11 @@ textarea {
     background: var(--bg-active);
     color: var(--text);
 }
+.pill-icon-btn {
+    width: 30px;
+    padding: 0;
+    justify-content: center;
+}
 .agent-dot {
     width: 7px;
     height: 7px;

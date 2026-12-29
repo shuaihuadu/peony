@@ -22,6 +22,7 @@ string dataDirectory = builder.Configuration["PEONYAI_DATA_DIR"]
     ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "PeonyAI");
 string databasePath = Path.Combine(dataDirectory, "peonyai.db");
 string checkpointsRoot = Path.Combine(dataDirectory, "checkpoints");
+string defaultWorkspaceRoot = Path.Combine(dataDirectory, "workspaces");
 string? hostToken = builder.Configuration["PEONYAI_HOST_TOKEN"];
 WebApplication? runningApp = null;
 string ResolveBoundUrl() => runningApp?.Urls.Single().TrimEnd('/')
@@ -42,12 +43,13 @@ if (builder.Environment.IsDevelopment())
 builder.Services
     .AddPeonyAIWebApi(allowPackagedDesktop)
     .AddPeonyAIStorage(builder.Configuration, databasePath)
-    .AddPeonyAICore(hostEndpoint, checkpointsRoot)
+    .AddPeonyAICore(hostEndpoint, checkpointsRoot, defaultWorkspaceRoot)
     .AddPeonyAIAgentAdapters();
 
 WebApplication app = builder.Build();
 runningApp = app;
 await app.Services.GetRequiredService<AgentService>().InitializeAsync().ConfigureAwait(false);
+await app.Services.GetRequiredService<WorkspaceService>().GetDefaultWorkspaceAsync().ConfigureAwait(false);
 await app.Services.GetRequiredService<AgentRuntimeInstaller>().LoadPreferredExecutablesAsync().ConfigureAwait(false);
 app.Use(static (context, next) =>
 {

@@ -296,7 +296,7 @@ public sealed class PeonyAgentAdapter(
         return builder.ToString().Trim();
     }
 
-    private static async Task<string> BuildPromptWithContextFilesAsync(AgentRunRequest request, CancellationToken cancellationToken)
+    internal static async Task<string> BuildPromptWithContextFilesAsync(AgentRunRequest request, CancellationToken cancellationToken)
     {
         if (request.ContextFiles is null || request.ContextFiles.Count == 0)
         {
@@ -304,31 +304,38 @@ public sealed class PeonyAgentAdapter(
         }
 
         StringBuilder builder = new();
-        builder.AppendLine("Referenced files from the current folder:");
-        foreach (string relativePath in request.ContextFiles)
+        builder.AppendLine("Referenced files:");
+        foreach (string filePath in request.ContextFiles)
         {
+            if (string.IsNullOrWhiteSpace(filePath))
+            {
+                continue;
+            }
+
             try
             {
-                string safePath = FileGuardService.ResolveSafePath(request.FolderPath, relativePath);
-                if (!File.Exists(safePath))
+                string resolvedPath = Path.IsPathRooted(filePath)
+                    ? Path.GetFullPath(filePath)
+                    : FileGuardService.ResolveSafePath(request.FolderPath, filePath);
+                if (!File.Exists(resolvedPath))
                 {
                     continue;
                 }
 
-                FileInfo info = new(safePath);
+                FileInfo info = new(resolvedPath);
                 if (info.Length > MaxContextFileBytes)
                 {
-                    builder.AppendLine($"- {relativePath} (omitted: file size {info.Length} bytes exceeds inline preview limit)");
+                    builder.AppendLine($"- {filePath} (omitted: file size {info.Length} bytes exceeds inline preview limit)");
                     continue;
                 }
 
-                string content = await File.ReadAllTextAsync(safePath, cancellationToken).ConfigureAwait(false);
-                builder.AppendLine($"--- {relativePath} ---");
+                string content = await File.ReadAllTextAsync(resolvedPath, cancellationToken).ConfigureAwait(false);
+                builder.AppendLine($"--- {filePath} ---");
                 builder.AppendLine(content);
             }
             catch (UnauthorizedAccessException)
             {
-                // Ignore any out-of-bounds context path.
+                // Ignore any out-of-bounds relative context path.
             }
         }
 

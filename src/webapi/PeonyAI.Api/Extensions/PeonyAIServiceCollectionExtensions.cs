@@ -66,11 +66,13 @@ public static class PeonyAIServiceCollectionExtensions
     /// <param name="services">服务集合。</param>
     /// <param name="hostEndpoint">本地宿主监听地址与认证令牌。</param>
     /// <param name="checkpointsRoot">文件修改快照根目录。</param>
+    /// <param name="defaultWorkspaceRoot">可选的系统默认工作区根目录。</param>
     /// <returns>服务集合。</returns>
     public static IServiceCollection AddPeonyAICore(
         this IServiceCollection services,
         HostRuntimeEndpoint hostEndpoint,
-        string checkpointsRoot) => services.AddPeonyAICoreServices(hostEndpoint, checkpointsRoot)
+        string checkpointsRoot,
+        string? defaultWorkspaceRoot = null) => services.AddPeonyAICoreServices(hostEndpoint, checkpointsRoot, defaultWorkspaceRoot)
             .AddSingleton<AnthropicMessagesBridge>();
 
     /// <summary>

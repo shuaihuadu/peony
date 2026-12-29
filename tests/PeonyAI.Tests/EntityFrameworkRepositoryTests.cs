@@ -118,6 +118,28 @@ public sealed class EntityFrameworkRepositoryTests
     }
 
     [TestMethod]
+    public async Task DefaultWorkspace_FallsBackToConfiguredAppDataDirectoryAndRejectsClearingAsync()
+    {
+        // Arrange
+        string fallbackWorkspace = Path.Combine(this._directory, "workspaces");
+        IAppSettingsStore settings = this._provider.GetRequiredService<IAppSettingsStore>();
+        IFolderRepository folders = this._provider.GetRequiredService<IFolderRepository>();
+        using WorkspaceService service = new(this._provider.GetRequiredService<IProfileRepository>(), folders, settings, fallbackWorkspace);
+
+        // Act
+        FolderInfo? initial = await service.GetDefaultWorkspaceAsync(CancellationToken.None).ConfigureAwait(false);
+        OperationResult<FolderInfo> clearAttempt = await service.SetDefaultWorkspaceAsync(null, CancellationToken.None).ConfigureAwait(false);
+        FolderInfo? afterClearAttempt = await service.GetDefaultWorkspaceAsync(CancellationToken.None).ConfigureAwait(false);
+
+        // Assert
+        Assert.IsNotNull(initial);
+        Assert.AreEqual(Path.GetFullPath(fallbackWorkspace), initial.Path);
+        Assert.IsTrue(Directory.Exists(fallbackWorkspace));
+        Assert.AreEqual(PeonyErrors.FolderPathRequired, clearAttempt.Error);
+        Assert.AreEqual(initial.Id, afterClearAttempt?.Id);
+    }
+
+    [TestMethod]
     public async Task PeonyDefinition_InitializesYamlAndPreservesEditsAcrossInitializationAsync()
     {
         // Arrange

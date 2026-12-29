@@ -135,10 +135,12 @@ Azure CLI 复用用户已完成的 `az login`，Peony AI 不代登录、不修�
 
 ## 4. 本地数据存储与用户信息（无登录）
 
-- **本地 SQLite（`Microsoft.Data.Sqlite` + WAL）**：存放在各平台标准用户数据目录：
-  - macOS：`~/Library/Application Support/PeonyAI/peonyai.db`
-  - Windows：`%APPDATA%\PeonyAI\peonyai.db`
-  - Linux：`${XDG_CONFIG_HOME:-~/.config}/PeonyAI/peonyai.db`
+- **标准用户数据目录**：统一存放在各平台标准应用数据目录（开发期 Aspire 宿主隔离在 `LocalApplicationData/PeonyAI/aspire` 下）：
+  - macOS：`~/Library/Application Support/<App>/`
+  - Windows：`%APPDATA%\<App>\`
+  - Linux：`~/.config/<App>/`（遵循 `XDG_CONFIG_HOME`）
+- **本地 SQLite（`Microsoft.Data.Sqlite` + WAL）**：存放在上述目录的 `peonyai.db`。
+- **系统默认工作区**：默认初始化并指向上述目录下的 `workspaces` 子目录（如 macOS `~/Library/Application Support/<App>/workspaces`、Windows `%APPDATA%\<App>\workspaces`、Linux `~/.config/<App>/workspaces`）。个人设置中的默认工作区允许修改为任意本机已有目录，不允许删除或清空；新建对话时默认读取系统默认工作区，在对话窗口中切换文件夹仅对当前对话生效，不会修改系统默认工作区。
 - **本地用户信息**：不设计登录与账号鉴权；用户信息（称呼、角色、沟通偏好、背景与多身份切换）保存在本地 `profiles` 表中，并在执行任务时注入 Agent 上下文。
 - **文件安全与一键恢复（`FileGuardService`）**：修改或删除目标文件夹文件前自动按内容哈希备份到 `userData/checkpoints/<taskId>/`，支持单文件与整任务一键恢复。
 

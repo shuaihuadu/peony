@@ -1,5 +1,7 @@
 // Copyright (c) ShuaiHua Du. All rights reserved.
 
+using System.Text.Json;
+
 namespace PeonyAI.PiAgent;
 
 /// <summary>
@@ -8,6 +10,11 @@ namespace PeonyAI.PiAgent;
 /// <param name="processRunner">外部进程运行器。</param>
 public sealed class PiAgentAdapter(IExternalProcessRunner processRunner) : IAgentAdapter
 {
+    private const string PeonyProviderId = "peony";
+    private const string BaseUrlEnvVar = "PEONYAI_PI_BASE_URL";
+    private const string ApiKeyEnvVar = "PEONYAI_PI_API_KEY";
+    private const string ModelEnvVar = "PEONYAI_PI_MODEL";
+
     private static readonly AgentDescriptor descriptorInstance = new(
         "pi-agent",
         "Pi Agent",
@@ -42,22 +49,56 @@ public sealed class PiAgentAdapter(IExternalProcessRunner processRunner) : IAgen
             yield break;
         }
 
+        string? tempAgentDir = null;
+        IReadOnlyDictionary<string, string>? environment = request.EnvironmentVariables;
+        bool usePeonyBridge = TryGetBridgeConfig(request, out string? bridgeBaseUrl, out string? bridgeModel);
+        if (usePeonyBridge)
+        {
+            tempAgentDir = CreateTemporaryAgentDirectory(bridgeBaseUrl!, bridgeModel!);
+            Dictionary<string, string> merged = environment is not null
+                ? new Dictionary<string, string>(environment, StringComparer.Ordinal)
+                : new Dictionary<string, string>(StringComparer.Ordinal);
+            merged["PI_CODING_AGENT_DIR"] = tempAgentDir;
+            environment = merged;
+        }
+
         IReadOnlyList<string> args = BuildArguments(request);
         yield return new StepUpdatedEvent("pi-start", "已启动本机 Pi Agent", $"Working directory: {request.FolderPath}", true);
 
         StringBuilder stderr = new();
         bool receivedText = false;
 
-        await foreach (string line in processRunner.StreamLinesAsync(
-            "pi",
-            args,
-            request.FolderPath,
-            stderr,
-            request.EnvironmentVariables,
-            cancellationToken).ConfigureAwait(false))
+        try
         {
-            receivedText = true;
-            yield return new TextDeltaEvent(line + "\n");
+            await foreach (string line in processRunner.StreamLinesAsync(
+                "pi",
+                args,
+                request.FolderPath,
+                stderr,
+                environment,
+                cancellationToken).ConfigureAwait(false))
+            {
+                receivedText = true;
+                yield return new TextDeltaEvent(line + "\n");
+            }
+        }
+        finally
+        {
+            if (tempAgentDir is not null)
+            {
+                try
+                {
+                    Directory.Delete(tempAgentDir, recursive: true);
+                }
+                catch (IOException)
+                {
+                    // 忽略临时目录清理失败。
+                }
+                catch (UnauthorizedAccessException)
+                {
+                    // 忽略临时目录清理失败。
+                }
+            }
         }
 
         if (!receivedText && stderr.Length > 0)
@@ -78,7 +119,21 @@ public sealed class PiAgentAdapter(IExternalProcessRunner processRunner) : IAgen
     {
         ArgumentNullException.ThrowIfNull(request);
 
-        List<string> args = ["-p", request.Prompt];
+        List<string> args = [];
+        if (TryGetBridgeConfig(request, out _, out string? bridgeModel))
+        {
+            args.Add("--provider");
+            args.Add(PeonyProviderId);
+            args.Add("--model");
+            args.Add(bridgeModel!);
+            args.Add("--no-session");
+        }
+        else if (!string.IsNullOrWhiteSpace(request.ModelId))
+        {
+            args.Add("--model");
+            args.Add(request.ModelId.Trim());
+        }
+
         string? thinking = request.ReasoningEffort switch
         {
             AgentReasoningEffort.None => "off",
@@ -94,6 +149,67 @@ public sealed class PiAgentAdapter(IExternalProcessRunner processRunner) : IAgen
             args.Add(thinking);
         }
 
+        args.Add("-p");
+        args.Add(request.Prompt);
         return args;
+    }
+
+    private static bool TryGetBridgeConfig(AgentRunRequest request, out string? baseUrl, out string? model)
+    {
+        baseUrl = null;
+        model = null;
+        if (request.EnvironmentVariables is null
+            || !request.EnvironmentVariables.TryGetValue(BaseUrlEnvVar, out string? rawUrl)
+            || string.IsNullOrWhiteSpace(rawUrl))
+        {
+            return false;
+        }
+
+        string? resolvedModel = !string.IsNullOrWhiteSpace(request.ModelId)
+            ? request.ModelId.Trim()
+            : request.EnvironmentVariables.TryGetValue(ModelEnvVar, out string? envModel)
+                ? envModel?.Trim()
+                : null;
+        if (string.IsNullOrWhiteSpace(resolvedModel))
+        {
+            return false;
+        }
+
+        baseUrl = rawUrl.Trim();
+        model = resolvedModel;
+        return true;
+    }
+
+    private static string CreateTemporaryAgentDirectory(string baseUrl, string model)
+    {
+        string dir = Path.Combine(Path.GetTempPath(), $"peony-pi-{Guid.CreateVersion7():N}");
+        Directory.CreateDirectory(dir);
+        object modelsConfig = new
+        {
+            providers = new Dictionary<string, object>(StringComparer.Ordinal)
+            {
+                [PeonyProviderId] = new
+                {
+                    baseUrl,
+                    api = "anthropic-messages",
+                    // 仅写入环境变量名，Pi Agent 会从子进程环境读取实际令牌，避免密钥落盘。
+                    apiKey = ApiKeyEnvVar,
+                    compat = new
+                    {
+                        supportsEagerToolInputStreaming = false,
+                    },
+                    models = new object[]
+                    {
+                        new
+                        {
+                            id = model,
+                            reasoning = true,
+                        },
+                    },
+                },
+            },
+        };
+        File.WriteAllText(Path.Combine(dir, "models.json"), JsonSerializer.Serialize(modelsConfig));
+        return dir;
     }
 }

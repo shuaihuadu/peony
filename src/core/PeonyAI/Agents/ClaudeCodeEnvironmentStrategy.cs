@@ -25,7 +25,14 @@ public sealed class ClaudeCodeEnvironmentStrategy(
         ArgumentNullException.ThrowIfNull(provider);
         ArgumentNullException.ThrowIfNull(request);
 
-        Dictionary<string, string> resolved = new(StringComparer.Ordinal);
+        Dictionary<string, string> resolved = new(StringComparer.Ordinal)
+        {
+            // 显式关闭云端直连开关，避免被用户本机 ~/.claude/settings.json 里的 Foundry/Bedrock/Vertex 配置劫持路由。
+            ["CLAUDE_CODE_USE_FOUNDRY"] = "0",
+            ["CLAUDE_CODE_USE_BEDROCK"] = "0",
+            ["CLAUDE_CODE_USE_VERTEX"] = "0",
+            ["ANTHROPIC_FOUNDRY_RESOURCE"] = string.Empty,
+        };
         switch (provider.ApiFormat)
         {
             case ModelApiFormat.AnthropicMessages when provider.EndpointType != ModelEndpointType.Azure:

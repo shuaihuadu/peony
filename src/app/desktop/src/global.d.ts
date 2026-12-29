@@ -19,6 +19,10 @@ export interface PeonyAIDesktopApi {
   getHostLifecycle: () => Promise<HostLifecycle>;
   retryHost: () => Promise<void>;
   selectDirectory: (defaultPath?: string) => Promise<string | null>;
+  selectFiles: (options?: {
+    defaultPath?: string;
+    title?: string;
+  }) => Promise<string[]>;
   selectPath: (options?: {
     mode?: "file" | "directory" | "any";
     defaultPath?: string;

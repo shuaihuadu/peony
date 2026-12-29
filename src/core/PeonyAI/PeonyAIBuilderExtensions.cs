@@ -14,14 +14,23 @@ public static class PeonyAIBuilderExtensions
     /// <param name="services">服务集合。</param>
     /// <param name="hostEndpoint">宿主提供的本地运行时地址与令牌。</param>
     /// <param name="checkpointsRoot">文件修改快照根目录。</param>
+    /// <param name="defaultWorkspaceRoot">系统默认工作区路径；为空时默认使用快照根目录同级的 <c>workspaces</c>。</param>
     /// <returns>服务集合。</returns>
     public static IServiceCollection AddPeonyAICoreServices(
         this IServiceCollection services,
         HostRuntimeEndpoint hostEndpoint,
-        string checkpointsRoot)
+        string checkpointsRoot,
+        string? defaultWorkspaceRoot = null)
     {
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(hostEndpoint);
+
+        string resolvedDefaultWorkspace = string.IsNullOrWhiteSpace(defaultWorkspaceRoot)
+            ? Path.Combine(
+                Path.GetDirectoryName(Path.GetFullPath(checkpointsRoot))
+                ?? Path.GetFullPath(checkpointsRoot),
+                "workspaces")
+            : Path.GetFullPath(defaultWorkspaceRoot);
 
         services.AddSingleton(hostEndpoint);
         services.AddSingleton(TimeProvider.System);
@@ -61,7 +70,12 @@ public static class PeonyAIBuilderExtensions
 
         services.AddSingleton<AgentService>();
         services.AddSingleton<ModelProviderService>();
-        services.AddSingleton<WorkspaceService>();
+        services.AddSingleton(sp => new WorkspaceService(
+            sp.GetRequiredService<IProfileRepository>(),
+            sp.GetRequiredService<IFolderRepository>(),
+            sp.GetRequiredService<IAppSettingsStore>(),
+            sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<WorkspaceService>>(),
+            resolvedDefaultWorkspace));
         services.AddSingleton<TaskService>();
         services.AddSingleton<SkillService>();
         services.AddSingleton<McpService>();

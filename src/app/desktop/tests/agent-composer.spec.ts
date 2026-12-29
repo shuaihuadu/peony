@@ -57,8 +57,6 @@ test("Agent composer preserves raw input and renders sent Markdown", async () =>
         await page.reload();
 
         const composer = page.locator(".composer-box");
-        await composer.getByRole("button", { name: "不使用文件夹", exact: true }).click();
-        await composer.getByRole("button", { name: /^Workspace/ }).click();
         await expect(composer.getByRole("button", { name: "Workspace", exact: true })).toBeVisible();
         const prompt = composer.getByRole("textbox");
         await prompt.fill("English text");
@@ -211,11 +209,12 @@ test("folderless chat switches folders in place without adopting the workspace d
 
         const composer = page.locator(".composer-box");
         const prompt = composer.getByRole("textbox");
-        const folderButton = composer.getByRole("button", { name: "不使用文件夹", exact: true });
+        const folderButton = composer.getByRole("button", { name: "选择文件夹", exact: true });
+        const noFolderOption = composer.getByRole("button", { name: "不使用文件夹", exact: true });
         const attachment = composer.getByRole("button", { name: "引用文件", exact: true });
         const drawer = page.getByRole("button", { name: "成果与文件", exact: true });
         await expect(folderButton).toBeEnabled();
-        await expect(attachment).toBeHidden();
+        await expect(attachment).toBeVisible();
         await prompt.fill("First question");
         await prompt.press("Enter");
         await expect(page.getByText("First reply", { exact: true })).toBeVisible();
@@ -223,10 +222,12 @@ test("folderless chat switches folders in place without adopting the workspace d
 
         hasFolder = true;
         await page.reload();
-        await expect(folderButton).toBeEnabled();
+        const workspaceButton = composer.getByRole("button", { name: "Workspace", exact: true });
+        await expect(workspaceButton).toBeEnabled();
+        workspaceCalls.length = 0;
         await page.locator(".task-row").filter({ hasText: chat.title }).click();
         await expect(folderButton).toBeEnabled();
-        await expect(attachment).toBeHidden();
+        await expect(attachment).toBeVisible();
         await expect(drawer).toBeHidden();
         await prompt.fill("Follow-up");
         await prompt.press("Enter");
@@ -234,12 +235,13 @@ test("folderless chat switches folders in place without adopting the workspace d
         expect(workspaceCalls).toEqual([]);
 
         await folderButton.click();
+        await expect(noFolderOption).toBeHidden();
         await composer.getByRole("button", { name: /^Workspace/ }).click();
-        const workspaceButton = composer.getByRole("button", { name: "Workspace", exact: true });
         await expect(workspaceButton).toBeEnabled();
         await expect(attachment).toBeVisible();
         await expect(page.locator(".toast")).toHaveText("目录选择从下一条消息起生效。");
         await workspaceButton.click();
+        await expect(noFolderOption).toBeHidden();
         await composer.getByRole("button", { name: /^Second workspace/ }).click();
         await expect(composer.getByRole("button", { name: "Second workspace", exact: true })).toBeEnabled();
         await page.reload();
@@ -262,32 +264,17 @@ test("folderless chat switches folders in place without adopting the workspace d
         await expect(page.locator(".toast")).toHaveText("Folder unavailable");
         await expect(secondButton).toBeEnabled();
         rejectSelection = false;
-        await secondButton.click();
-        await folderButton.click();
-        await expect(folderButton).toBeEnabled();
-        await expect(attachment).toBeHidden();
-        await expect(drawer).toBeVisible();
-        await prompt.fill("Text again");
-        await prompt.press("Enter");
-        await expect(page.getByText("Text again reply", { exact: true })).toBeVisible();
-        await expect(page.getByText("First reply", { exact: true })).toBeVisible();
-        expect(selections).toEqual([folder.id, secondFolder.id, secondFolder.id, null]);
+        expect(selections).toEqual([folder.id, secondFolder.id, secondFolder.id]);
 
         await page.getByRole("button", { name: "新建任务", exact: true }).click();
+        await expect(workspaceButton).toBeEnabled();
         await composer.getByRole("button", { name: "Peony", exact: true }).click();
         await composer.getByRole("button", { name: /^Codex/ }).click();
         await prompt.fill("Workspace question");
         await prompt.press("Enter");
-        await expect(page.locator(".toast")).toHaveText("请先为这个智能体选择文件夹。");
-        expect(created).toHaveLength(1);
-        await expect(prompt).toHaveValue("Workspace question");
-        await folderButton.click();
-        await composer.getByRole("button", { name: /^Workspace/ }).click();
-        await expect(attachment).toBeVisible();
-        await prompt.press("Enter");
         await expect(drawer).toBeVisible();
         await workspaceButton.click();
-        await expect(folderButton).toBeHidden();
+        await expect(noFolderOption).toBeHidden();
         await composer.getByRole("button", { name: /^Second workspace/ }).click();
         await expect(secondButton).toBeEnabled();
         await prompt.fill("Work in the other folder");
@@ -297,8 +284,8 @@ test("folderless chat switches folders in place without adopting the workspace d
         await expect(page.getByText("已用之前的聊天文字接上。旧目录的附件、权限和工具状态未带入。", { exact: true })).toBeVisible();
         expect(created).toEqual([[null, "peony-agent"], ["folder", "codex"]]);
         await page.getByRole("button", { name: "新建任务", exact: true }).click();
-        await expect(folderButton).toBeEnabled();
-        await expect(attachment).toBeHidden();
+        await expect(workspaceButton).toBeEnabled();
+        await expect(attachment).toBeVisible();
     } finally {
         await application?.close();
         await rm(directory, { recursive: true, force: true });

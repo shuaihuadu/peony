@@ -53,7 +53,7 @@ export function HomeView() {
     const t = resources[locale];
     const copy = viewCopy[locale];
     const [taskPageNumber, setTaskPageNumber] = useState(1);
-    const [draftFolderId, setDraftFolderId] = useState<string | null>(null);
+    const [draftFolderId, setDraftFolderId] = useState<string | null | undefined>(undefined);
     const [savingWorkspace, setSavingWorkspace] = useState(false);
     const [sending, setSending] = useState(false);
     const [draftAgentId, setDraftAgentId] = useState<string>("peony-agent");
@@ -61,10 +61,10 @@ export function HomeView() {
     const [draftReasoningEffort, setDraftReasoningEffort] = useState<ReasoningEffort | null>(null);
     const [draftMode, setDraftMode] = useState<ExecutionMode>("AskBeforeEdit");
     const [prompt, setPrompt] = useState("");
-    const [attachments, setAttachments] = useState<{ folderId: string; files: string[] } | null>(null);
+    const [attachedFiles, setAttachedFiles] = useState<string[]>([]);
     const [previewSelection, setPreviewSelection] = useState<{ taskId: string; artifactId: string } | null>(null);
     const [openPopover, setOpenPopover] = useState<
-        "folder" | "file" | "agent" | "model" | "mode" | null
+        "folder" | "agent" | "model" | "mode" | null
     >(null);
     const [eventsByTask, setEventsByTask] = useState<
         Record<string, StreamedTaskEvent[]>
@@ -78,6 +78,10 @@ export function HomeView() {
     const foldersQuery = useQuery({
         queryKey: ["folders"],
         queryFn: hostClient.listFolders,
+    });
+    const workspaceSettingsQuery = useQuery({
+        queryKey: ["workspace-settings"],
+        queryFn: hostClient.getWorkspaceSettings,
     });
     const tasksQuery = useQuery({
         queryKey: ["tasks", "page", taskPageNumber],
@@ -115,18 +119,25 @@ export function HomeView() {
     const tasks = taskPage?.items ?? [];
     const activeTask = activeTaskQuery.data ?? null;
 
+    const defaultWorkspaceFolderId = workspaceSettingsQuery.data?.defaultFolderId ?? null;
+    const effectiveDraftFolderId = draftFolderId === undefined ? defaultWorkspaceFolderId : draftFolderId;
     const activeFolderId = selectedTaskId
         ? activeTask?.workspaceFolderId === undefined ? activeTask?.folderId ?? null : activeTask.workspaceFolderId
-        : draftFolderId;
-    const activeFolder = folders.find((f) => f.id === activeFolderId) ?? null;
-    const attachedFiles = attachments?.folderId === activeFolderId ? attachments.files : [];
+        : effectiveDraftFolderId;
+    const activeFolder =
+        folders.find((f) => f.id === activeFolderId) ??
+        (activeFolderId &&
+        workspaceSettingsQuery.data?.defaultFolderId === activeFolderId &&
+        workspaceSettingsQuery.data.defaultFolderName
+            ? {
+                  id: activeFolderId,
+                  name: workspaceSettingsQuery.data.defaultFolderName,
+                  path: workspaceSettingsQuery.data.defaultFolderPath ?? "",
+                  addedAt: "",
+              }
+            : null);
     const hasTaskWorkspace = Boolean(activeFolderId && activeTask) || Boolean(activeTask?.hasWorkspaceHistory ?? activeTask?.folderId);
     const drawerVisible = hasTaskWorkspace && drawerOpen;
-
-    const filesQuery = useQuery({
-        queryKey: ["folder-files", activeFolderId],
-        queryFn: activeFolderId ? () => hostClient.listFolderFiles(activeFolderId) : skipToken,
-    });
 
     const changesQuery = useQuery({
         queryKey: ["task-changes", activeTask?.id],
@@ -211,7 +222,8 @@ export function HomeView() {
         null;
     const supportsCustomModelSelection =
         (activeAgent?.supportsFolderlessChat ?? normalizedActiveAgentId === "peony-agent") ||
-        normalizedActiveAgentId === "claude-code";
+        normalizedActiveAgentId === "claude-code" ||
+        normalizedActiveAgentId === "pi-agent";
     const agentDefaultModelProvider =
         (activeAgent?.defaultModelProviderId
             ? enabledModelProviders.find(
@@ -387,9 +399,9 @@ export function HomeView() {
             ) {
                 event.preventDefault();
                 setSelectedTaskId(null);
-                setDraftFolderId(null);
+                setDraftFolderId(undefined);
                 setDrawerOpen(false);
-                setAttachments(null);
+                setAttachedFiles([]);
                 setOpenPopover(null);
             }
         };
@@ -423,7 +435,6 @@ export function HomeView() {
     const supportsFolderlessChat =
         activeAgent?.supportsFolderlessChat ?? isDefaultBuiltinAgent;
     const canChooseFolder = !selectedTaskId || Boolean(activeTask);
-    const canClearFolder = !activeTask || supportsFolderlessChat;
 
     useEffect(() => {
         if (scrollRef.current) {
@@ -431,14 +442,12 @@ export function HomeView() {
         }
     }, [turns, executionStatus]);
 
-    const handleChooseFolder = async (folderId: string | null) => {
+    const handleChooseFolder = async (folderId: string) => {
         if (!canChooseFolder || savingWorkspace || useAppStore.getState().selectedTaskId !== selectedTaskId) return;
-        if (folderId === null && !canClearFolder) return;
         setOpenPopover(null);
         if (folderId === activeFolderId) return;
         if (!activeTask) {
             setDraftFolderId(folderId);
-            setAttachments(null);
             return;
         }
 
@@ -448,7 +457,6 @@ export function HomeView() {
             const updated = await hostClient.setTaskWorkspace(activeTask.id, folderId);
             await queryClient.cancelQueries({ queryKey });
             if (useAppStore.getState().selectedTaskId === activeTask.id) {
-                setAttachments(null);
                 showToast(t.home.workspaceAppliesNext);
             }
             queryClient.setQueryData(queryKey, updated);
@@ -459,17 +467,52 @@ export function HomeView() {
         }
     };
 
-    const handleAddFolder = async () => {
+    const handleChangeConversationFolder = async () => {
         setOpenPopover(null);
         try {
             const selected = window.peonyai?.selectDirectory
-                ? await window.peonyai.selectDirectory()
-                : window.prompt(copy.common.folderPath);
+                ? await window.peonyai.selectDirectory(activeFolder?.path)
+                : window.prompt(copy.common.folderPath, activeFolder?.path ?? "");
             if (!selected) return;
             const saved = await hostClient.addFolder(selected);
             await queryClient.invalidateQueries({ queryKey: ["folders"] });
             await handleChooseFolder(saved.id);
             if (!selectedTaskId) showToast(`${t.home.selectFolder}：${saved.name}`);
+        } catch (err) {
+            showToast(err instanceof Error ? err.message : String(err));
+        }
+    };
+
+    const handleAttachFiles = async () => {
+        setOpenPopover(null);
+        try {
+            let picked: string[] = [];
+            if (window.peonyai?.selectFiles) {
+                picked = await window.peonyai.selectFiles({
+                    defaultPath: activeFolder?.path,
+                    title: t.home.attachFile,
+                });
+            } else if (window.peonyai?.selectPath) {
+                const single = await window.peonyai.selectPath({
+                    mode: "file",
+                    defaultPath: activeFolder?.path,
+                    title: t.home.attachFile,
+                });
+                if (single) picked = [single];
+            } else {
+                const raw = window.prompt(t.home.attachFile)?.trim();
+                if (raw) picked = [raw];
+            }
+            if (picked.length === 0) return;
+            setAttachedFiles((current) => {
+                const merged = [...current];
+                for (const filePath of picked) {
+                    if (filePath && !merged.includes(filePath)) {
+                        merged.push(filePath);
+                    }
+                }
+                return merged;
+            });
         } catch (err) {
             showToast(err instanceof Error ? err.message : String(err));
         }
@@ -491,6 +534,7 @@ export function HomeView() {
             ? selectedModelProvider?.defaultModel
             : undefined;
         const chosenReasoningEffort = effectiveReasoningEffort ?? undefined;
+        const filesToSend = attachedFiles.length > 0 ? attachedFiles : undefined;
         try {
             if (!activeTask) {
                 const created = await hostClient.createTask({
@@ -501,10 +545,10 @@ export function HomeView() {
                     ...(chosenProviderId ? { modelProviderId: chosenProviderId } : {}),
                     ...(chosenModelId ? { modelId: chosenModelId } : {}),
                     ...(chosenReasoningEffort ? { reasoningEffort: chosenReasoningEffort } : {}),
-                    contextFiles: activeFolderId ? attachedFiles : undefined,
+                    contextFiles: filesToSend,
                 });
                 setPrompt((current) => current === prompt ? "" : current);
-                setAttachments((current) => current === attachments ? null : current);
+                setAttachedFiles((current) => current === attachedFiles ? [] : current);
                 queryClient.setQueryData(["tasks", "detail", created.id], created);
                 setTaskPageNumber(1);
                 taskListRef.current?.scrollTo(0, 0);
@@ -515,21 +559,21 @@ export function HomeView() {
                     activeTask.id,
                     trimmed,
                     activeFolderId,
-                    activeFolderId ? attachedFiles : undefined,
+                    filesToSend,
                     chosenProviderId,
                     chosenModelId,
                     chosenReasoningEffort,
                 );
                 if (useAppStore.getState().selectedTaskId === activeTask.id) {
                     setPrompt((current) => current === prompt ? "" : current);
-                    setAttachments((current) => current === attachments ? null : current);
+                    setAttachedFiles((current) => current === attachedFiles ? [] : current);
                 }
                 await queryClient.invalidateQueries({ queryKey: ["tasks"] });
             }
         } catch (err) {
             showToast(err instanceof Error ? err.message : String(err));
             if (activeTask && err instanceof HostRequestError && err.code === "task.workspace_changed") {
-                setAttachments((current) => current === attachments ? null : current);
+                setAttachedFiles((current) => current === attachedFiles ? [] : current);
                 await queryClient.invalidateQueries({ queryKey: ["tasks", "detail", activeTask.id] });
             }
         } finally {
@@ -662,9 +706,9 @@ export function HomeView() {
                         type="button"
                         onClick={() => {
                             setSelectedTaskId(null);
-                            setDraftFolderId(null);
+                            setDraftFolderId(undefined);
                             setDrawerOpen(false);
-                            setAttachments(null);
+                            setAttachedFiles([]);
                         }}
                     >
                         <span className="new-task-left">
@@ -709,16 +753,16 @@ export function HomeView() {
                                         running={["running", "approval", "queued"].includes(task.status)}
                                         text={t}
                                         onSelect={() => {
-                                            if (task.id !== selectedTaskId) setAttachments(null);
+                                            if (task.id !== selectedTaskId) setAttachedFiles([]);
                                             setSelectedTaskId(task.id);
                                         }}
                                         onUpdated={async (action) => {
                                             if (action === "delete") {
                                                 if (useAppStore.getState().selectedTaskId === task.id) {
                                                     setSelectedTaskId(null);
-                                                    setDraftFolderId(null);
+                                                    setDraftFolderId(undefined);
                                                     setPrompt("");
-                                                    setAttachments(null);
+                                                    setAttachedFiles([]);
                                                     setDrawerOpen(false);
                                                 }
                                                 queryClient.removeQueries({ queryKey: ["tasks", "detail", task.id] });
@@ -1035,24 +1079,34 @@ export function HomeView() {
                                 clearLabel={t.home.clearRunTodos} statusLabels={t.home.toolStatus}
                                 onClear={() => setClearedTodos((current) => ({ ...current, [activeTask.id]: todos.seq }))} />
                         )}
-                        {activeFolderId && attachedFiles.length > 0 && (
+                        {attachedFiles.length > 0 && (
                             <div className="attached-files">
-                                {attachedFiles.map((file) => (
-                                    <span key={file} className="attached-chip">
-                                        <span>{file}</span>
-                                        <button
-                                            type="button"
-                                            onClick={() =>
-                                                setAttachments((current) => current && {
-                                                    ...current,
-                                                    files: current.files.filter((item) => item !== file),
-                                                })
-                                            }
+                                {attachedFiles.map((file) => {
+                                    const label =
+                                        file.split(/[\\/]/).pop() || file;
+                                    return (
+                                        <span
+                                            key={file}
+                                            className="attached-chip"
+                                            title={file}
                                         >
-                                            ×
-                                        </button>
-                                    </span>
-                                ))}
+                                            <span>{label}</span>
+                                            <button
+                                                type="button"
+                                                onClick={() =>
+                                                    setAttachedFiles((current) =>
+                                                        current.filter(
+                                                            (item) =>
+                                                                item !== file,
+                                                        ),
+                                                    )
+                                                }
+                                            >
+                                                ×
+                                            </button>
+                                        </span>
+                                    );
+                                })}
                             </div>
                         )}
 
@@ -1076,6 +1130,16 @@ export function HomeView() {
 
                         <div className="composer-controls">
                             <div className="composer-left">
+                                <button
+                                    className="pill-btn pill-icon-btn"
+                                    type="button"
+                                    aria-label={t.home.attachFile}
+                                    title={t.home.attachFile}
+                                    onClick={() => void handleAttachFiles()}
+                                >
+                                    <Plus size={15} aria-hidden="true" />
+                                </button>
+
                                 <div
                                     className="popover-anchor"
                                     onClick={(e) => e.stopPropagation()}
@@ -1094,20 +1158,11 @@ export function HomeView() {
                                         }
                                     >
                                         <span>
-                                            {activeFolder?.name ?? t.home.noFolder}
+                                            {activeFolder?.name ?? t.home.selectFolder}
                                         </span>
                                     </button>
                                     {canChooseFolder && openPopover === "folder" && (
                                         <div className="popover">
-                                            {canClearFolder && (
-                                                <button
-                                                    className={`popover-item ${activeFolderId === null ? "selected" : ""}`}
-                                                    type="button"
-                                                    onClick={() => void handleChooseFolder(null)}
-                                                >
-                                                    <span className="popover-item-title">{t.home.noFolder}</span>
-                                                </button>
-                                            )}
                                             {folders.map((folder) => (
                                                 <button
                                                     key={folder.id}
@@ -1123,80 +1178,20 @@ export function HomeView() {
                                                     </span>
                                                 </button>
                                             ))}
-                                            <div className="popover-divider" />
+                                            {folders.length > 0 && (
+                                                <div className="popover-divider" />
+                                            )}
                                             <button
                                                 className="popover-item"
                                                 type="button"
                                                 onClick={() =>
-                                                    void handleAddFolder()
+                                                    void handleChangeConversationFolder()
                                                 }
                                             >
                                                 <span className="popover-item-title">
                                                     {t.home.addFolder}
                                                 </span>
                                             </button>
-                                        </div>
-                                    )}
-                                </div>
-
-                                <div
-                                    className="popover-anchor"
-                                    onClick={(e) => e.stopPropagation()}
-                                    hidden={!activeFolderId}
-                                >
-                                    <button
-                                        className="pill-btn"
-                                        type="button"
-                                        onClick={() =>
-                                            setOpenPopover(
-                                                openPopover === "file"
-                                                    ? null
-                                                    : "file",
-                                            )
-                                        }
-                                    >
-                                        <span>{t.home.attachFile}</span>
-                                    </button>
-                                    {openPopover === "file" && (
-                                        <div className="popover">
-                                            {(filesQuery.data ?? []).length ===
-                                            0 ? (
-                                                <div
-                                                    className="popover-item-desc"
-                                                    style={{
-                                                        padding: "8px 10px",
-                                                    }}
-                                                >
-                                                    {activeFolder
-                                                        ? copy.home.emptyFolder
-                                                        : t.home.selectFolder}
-                                                </div>
-                                            ) : (
-                                                (filesQuery.data ?? []).map(
-                                                    (file) => (
-                                                        <button
-                                                            key={file}
-                                                            className={`popover-item ${attachedFiles.includes(file) ? "selected" : ""}`}
-                                                            type="button"
-                                                            onClick={() => {
-                                                                if (activeFolderId && !attachedFiles.includes(file)) {
-                                                                    setAttachments({
-                                                                        folderId: activeFolderId,
-                                                                        files: [...attachedFiles, file],
-                                                                    });
-                                                                }
-                                                                setOpenPopover(
-                                                                    null,
-                                                                );
-                                                            }}
-                                                        >
-                                                            <span className="popover-item-title">
-                                                                {file}
-                                                            </span>
-                                                        </button>
-                                                    ),
-                                                )
-                                            )}
                                         </div>
                                     )}
                                 </div>

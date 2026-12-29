@@ -763,6 +763,40 @@ public sealed class PeonyMafAndModelsTests
         Assert.AreEqual("gpt-6.1-sol", env["ANTHROPIC_MODEL"]);
     }
 
+    [TestMethod]
+    public async Task BuildPromptWithContextFiles_SupportsAbsolutePathsOutsideWorkspaceAsync()
+    {
+        // Arrange
+        string workspaceDir = Path.Combine(Path.GetTempPath(), $"peony-ctx-ws-{Guid.CreateVersion7():N}");
+        string externalDir = Path.Combine(Path.GetTempPath(), $"peony-ctx-ext-{Guid.CreateVersion7():N}");
+        Directory.CreateDirectory(workspaceDir);
+        Directory.CreateDirectory(externalDir);
+        string externalFile = Path.Combine(externalDir, "notes.txt");
+        await File.WriteAllTextAsync(externalFile, "external-context-payload").ConfigureAwait(false);
+        try
+        {
+            AgentRunRequest request = new(
+                Guid.CreateVersion7(),
+                workspaceDir,
+                "Summarize the attached file.",
+                AgentExecutionMode.PlanOnly,
+                ContextFiles: [externalFile]);
+
+            // Act
+            string prompt = await PeonyAgentAdapter.BuildPromptWithContextFilesAsync(request, CancellationToken.None).ConfigureAwait(false);
+
+            // Assert
+            StringAssert.Contains(prompt, externalFile);
+            StringAssert.Contains(prompt, "external-context-payload");
+            StringAssert.Contains(prompt, "Summarize the attached file.");
+        }
+        finally
+        {
+            Directory.Delete(workspaceDir, true);
+            Directory.Delete(externalDir, true);
+        }
+    }
+
     private sealed class StaticModelProviderRepository(IReadOnlyList<ModelProviderConfig> providers) : IModelProviderRepository
     {
         public Task<IReadOnlyList<ModelProviderConfig>> ListModelProvidersAsync(CancellationToken cancellationToken = default) =>

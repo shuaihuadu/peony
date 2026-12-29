@@ -290,18 +290,6 @@ export function SettingsView({ service }: { service: LocalService }) {
         }
     };
 
-    const handleClearDefaultWorkspace = async () => {
-        try {
-            await hostClient.setDefaultWorkspace(null);
-            await queryClient.invalidateQueries({
-                queryKey: ["workspace-settings"],
-            });
-            showToast(copy.settings.workspaceCleared);
-        } catch (err) {
-            showToast(err instanceof Error ? err.message : String(err));
-        }
-    };
-
     const handleInstallAgent = async (agentId: string, displayName: string) => {
         if (installingAgentId) return;
         setInstallingAgentId(agentId);
@@ -851,18 +839,6 @@ export function SettingsView({ service }: { service: LocalService }) {
                                                 ? copy.settings.changeDirectory
                                                 : copy.common.chooseDirectory}
                                         </button>
-                                        {workspaceQuery.data
-                                            ?.defaultFolderPath && (
-                                            <button
-                                                className="btn-secondary"
-                                                type="button"
-                                                onClick={() =>
-                                                    void handleClearDefaultWorkspace()
-                                                }
-                                            >
-                                                {copy.settings.clear}
-                                            </button>
-                                        )}
                                     </div>
                                 </div>
                             </div>

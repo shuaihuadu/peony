@@ -7,6 +7,8 @@ const api = {
     getHostLifecycle: () => ipcRenderer.invoke("peonyai:host-lifecycle"),
     retryHost: () => ipcRenderer.invoke("peonyai:host-retry"),
     selectDirectory: (defaultPath?: string) => ipcRenderer.invoke("peonyai:select-directory", defaultPath),
+    selectFiles: (options?: { defaultPath?: string; title?: string }): Promise<string[]> =>
+        ipcRenderer.invoke("peonyai:select-files", options),
   selectPath: (options?: {
     mode?: "file" | "directory" | "any";
     defaultPath?: string;

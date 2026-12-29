@@ -241,4 +241,48 @@ public sealed class AgentRegistryAndApprovalTests
         Assert.AreEqual(ReasoningEffort.High, meaiReasoning?.Effort);
         Assert.IsNull(PeonyAgentAdapter.CreateReasoningOptions(null));
     }
+
+    [TestMethod]
+    public void ExternalBridgeAdapters_IncludeRoutingOverridesWithoutLeakingApiKey()
+    {
+        // Arrange
+        AgentRunRequest claudeRequest = new(
+            Guid.CreateVersion7(),
+            "/tmp",
+            "hi",
+            AgentExecutionMode.PlanOnly,
+            ModelId: "gpt-6.1-sol",
+            EnvironmentVariables: new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["ANTHROPIC_BASE_URL"] = "http://127.0.0.1:19900/compat/anthropic/p1",
+                ["ANTHROPIC_API_KEY"] = "secret-token-value",
+                ["ANTHROPIC_MODEL"] = "gpt-6.1-sol",
+            });
+        AgentRunRequest piRequest = new(
+            Guid.CreateVersion7(),
+            "/tmp",
+            "hi",
+            AgentExecutionMode.PlanOnly,
+            EnvironmentVariables: new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["PEONYAI_PI_BASE_URL"] = "http://127.0.0.1:19900/compat/anthropic/p1",
+                ["PEONYAI_PI_API_KEY"] = "secret-token-value",
+                ["PEONYAI_PI_MODEL"] = "gpt-6.1-sol",
+            });
+
+        // Act
+        IReadOnlyList<string> claudeArgs = ClaudeCodeAgentAdapter.BuildArguments(claudeRequest);
+        IReadOnlyList<string> piArgs = PiAgentAdapter.BuildArguments(piRequest);
+
+        // Assert
+        int settingsIdx = claudeArgs.ToList().IndexOf("--settings");
+        Assert.IsTrue(settingsIdx >= 0 && settingsIdx + 1 < claudeArgs.Count);
+        string settingsJson = claudeArgs[settingsIdx + 1];
+        StringAssert.Contains(settingsJson, "\"CLAUDE_CODE_USE_FOUNDRY\":\"0\"");
+        StringAssert.Contains(settingsJson, "http://127.0.0.1:19900/compat/anthropic/p1");
+        Assert.IsFalse(settingsJson.Contains("secret-token-value", StringComparison.Ordinal));
+        CollectionAssert.Contains(piArgs.ToList(), "--provider");
+        CollectionAssert.Contains(piArgs.ToList(), "peony");
+        CollectionAssert.Contains(piArgs.ToList(), "gpt-6.1-sol");
+    }
 }

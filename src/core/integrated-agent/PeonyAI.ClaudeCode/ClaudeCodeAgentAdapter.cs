@@ -115,7 +115,41 @@ public sealed class ClaudeCodeAgentAdapter(IExternalProcessRunner processRunner)
             args.Add("plan");
         }
 
+        if (BuildSettingsOverrideJson(request.EnvironmentVariables) is { Length: > 0 } settingsJson)
+        {
+            args.Add("--settings");
+            args.Add(settingsJson);
+        }
+
         return args;
+    }
+
+    private static string? BuildSettingsOverrideJson(IReadOnlyDictionary<string, string>? environmentVariables)
+    {
+        if (environmentVariables is null
+            || !environmentVariables.TryGetValue("ANTHROPIC_BASE_URL", out string? baseUrl)
+            || string.IsNullOrWhiteSpace(baseUrl))
+        {
+            return null;
+        }
+
+        // 只将非敏感的路由覆盖项写入 --settings，密钥继续仅通过进程环境变量传递，避免出现在命令行参数中。
+        Dictionary<string, string> envOverrides = new(StringComparer.Ordinal)
+        {
+            ["CLAUDE_CODE_USE_FOUNDRY"] = "0",
+            ["CLAUDE_CODE_USE_BEDROCK"] = "0",
+            ["CLAUDE_CODE_USE_VERTEX"] = "0",
+            ["ANTHROPIC_FOUNDRY_RESOURCE"] = string.Empty,
+            ["ANTHROPIC_BASE_URL"] = baseUrl,
+        };
+
+        if (environmentVariables.TryGetValue("ANTHROPIC_MODEL", out string? model)
+            && !string.IsNullOrWhiteSpace(model))
+        {
+            envOverrides["ANTHROPIC_MODEL"] = model;
+        }
+
+        return JsonSerializer.Serialize(new { env = envOverrides });
     }
 
     private static string? MapReasoningEffort(AgentReasoningEffort? effort) =>

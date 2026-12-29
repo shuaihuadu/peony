@@ -425,6 +425,8 @@ sequenceDiagram
 
 ## 8. 决策更新
 
+- **2026-12-30，系统默认工作区与对话目录作用域**：系统默认工作区默认落于各平台标准应用数据目录下的 `workspaces` 子目录（macOS：`~/Library/Application Support/<App>/workspaces`；Windows：`%APPDATA%\<App>\workspaces`；Linux：`~/.config/<App>/workspaces`），启动时自动初始化并在个人设置中只允许修改、不允许删除或清空（空路径返回 `folder.path_required`）。新建对话默认读取系统默认工作区，从而让外部智能体无需先手动挑目录即可直接开聊；对话窗口中切换文件夹仅在当前对话生效，不会修改系统默认工作区，既有无文件夹历史会话打开时继续保持无文件夹状态。
+
 - **2026-12-22，Azure 默认凭据**：桌面端新建 Azure 配置默认选用 `DefaultAzureCredential`，既有配置和显式 Azure CLI 逻辑不变。复用 SDK 凭据链、Azure 请求认证和安全错误提示；仅向三个官方公有云资源域名发送令牌，不跟随重定向，不保存应用密钥或身份字段。新增认证名称使用已有字符串列。该决策取代此前不开放自动凭据链的限制，边界与验证见[实施范围](../04-implementation/model-api-formats/scope.md#8-azure-默认凭据)。
 
 - **2026-12-14，模型格式与认证独立组合**：以 `ModelApiFormat` 与 `ModelEndpointType` 替代模型配置的旧 `ModelProviderType`，HTTP 字段为 `apiFormat`、`endpointType`、`authenticationMethod`，输出字符串并兼容数字输入，不保留旧 `type` 别名；其他业务的 `type` 字段不变。四种协议策略通过官方 SDK 返回 IChatClient，独立认证策略在每次请求及重试时获取令牌或应用密钥，连接解析器组合端点规则，不按 Claude、DeepSeek 等模型名分派。Azure 支持 Chat Completions、Responses、Messages 的配置组合，不表示所有部署均支持。连接测试及安全错误映射归 ModelProviderService。协议、端点或地址变更保留密钥；认证方式或身份元数据变更清除旧秘密并使认证缓存失效。旧数据库通过增量迁移明确转换，无法无损回退时拒绝回滚。该决策取代下方历史记录中的模型字段和 Azure 专用协议策略设计；验证证据与真实服务缺口见 [实施范围](../04-implementation/model-api-formats/scope.md#7-决策更新)。

@@ -80,6 +80,11 @@ public sealed class ExternalAgentEnvironmentResolver(
             list.Add(new ClaudeCodeEnvironmentStrategy(secretStore, hostEndpoint));
         }
 
+        if (!list.Any(static s => s is PiAgentEnvironmentStrategy))
+        {
+            list.Add(new PiAgentEnvironmentStrategy(secretStore, hostEndpoint));
+        }
+
         return list;
     }
 }

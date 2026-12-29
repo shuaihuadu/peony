@@ -62,6 +62,15 @@ public sealed class AntigravityAgentAdapter(
 
         await foreach (AgentRunEvent evt in this._acpAdapter.RunAsync(request, cancellationToken).ConfigureAwait(false))
         {
+            if (evt is RunFailedEvent failed
+                && failed.Message.Contains("Authentication required", StringComparison.OrdinalIgnoreCase))
+            {
+                yield return new RunFailedEvent(
+                    failed.ErrorCode,
+                    "Google Antigravity 尚未登录，请先在终端运行 `agy login` 完成登录后重试。");
+                yield break;
+            }
+
             yield return evt;
         }
     }
