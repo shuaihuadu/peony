@@ -8,7 +8,16 @@ namespace PeonyAI.Controllers;
 [Route("api/models/providers")]
 public sealed class ModelProvidersController(ModelProviderService service) : ControllerBase
 {
-    /// <summary>列出模型 Provider。</summary>
+    /// <summary>
+    /// 获取内置模型厂商快捷预设与各平台端点的字段能力目录。
+    /// </summary>
+    /// <returns>模型厂商预设与端点元数据目录。</returns>
+    [HttpGet("catalog")]
+    public IActionResult GetCatalog() => this.Ok(service.GetCatalog());
+
+    /// <summary>
+    /// 列出已保存的全部模型提供方配置。
+    /// </summary>
     /// <param name="ct">取消令牌。</param>
     /// <returns>模型配置列表。</returns>
     [HttpGet]
@@ -57,13 +66,21 @@ public sealed class ModelProvidersController(ModelProviderService service) : Con
     public async Task<IActionResult> DeleteAsync(string id, CancellationToken ct) =>
         await service.DeleteAsync(id, ct).ConfigureAwait(false) ? this.NoContent() : this.NotFound();
 
-    /// <summary>设置模型凭据。</summary>
-    /// <param name="id">Provider 标识。</param>
+    /// <summary>
+    /// 设置或清除指定模型提供方的内存密钥（支持单密钥或命名多键凭据包）。
+    /// </summary>
+    /// <param name="id">模型提供方编号。</param>
     /// <param name="request">凭据请求。</param>
-    /// <returns>凭据存在状态。</returns>
+    /// <returns>凭据是否已生效的状态。</returns>
     [HttpPut("{id}/secret")]
     public IActionResult SetSecret(string id, [FromBody] SetModelSecretRequest request) =>
-        this.Ok(new { providerId = id, hasSecret = service.SetSecret(id, request.Secret) });
+        this.Ok(new
+        {
+            providerId = id,
+            hasSecret = request.Secrets is not null
+                ? service.SetSecrets(id, request.Secrets)
+                : service.SetSecret(id, request.Secret),
+        });
 
     /// <summary>测试模型连接。</summary>
     /// <param name="id">Provider 标识。</param>

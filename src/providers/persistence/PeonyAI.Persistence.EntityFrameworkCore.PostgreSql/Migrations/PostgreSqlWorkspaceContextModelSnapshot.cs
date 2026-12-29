@@ -16,7 +16,7 @@ partial class PostgreSqlWorkspaceContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261223170001_AddTaskPinOrder";
+    public override string LastMigrationId => "20261229112038_InitialWorkspace";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -267,11 +267,6 @@ partial class PostgreSqlWorkspaceContextModelSnapshot : ModelSnapshot
                     .HasColumnName("base_url")
                     .HasComment("服务端点");
 
-                b.Property<string>("ClientId")
-                    .HasColumnType("text")
-                    .HasColumnName("client_id")
-                    .HasComment("Entra ID 应用标识");
-
                 b.Property<string>("DefaultModel")
                     .IsRequired()
                     .HasColumnType("text")
@@ -295,15 +290,10 @@ partial class PostgreSqlWorkspaceContextModelSnapshot : ModelSnapshot
                     .HasColumnName("name")
                     .HasComment("展示名称");
 
-                b.Property<string>("SubscriptionId")
-                    .HasColumnType("text")
-                    .HasColumnName("subscription_id")
-                    .HasComment("Azure CLI 订阅标识");
-
-                b.Property<string>("TenantId")
-                    .HasColumnType("text")
-                    .HasColumnName("tenant_id")
-                    .HasComment("Entra ID 租户标识");
+                b.Property<string>("Options")
+                    .HasColumnType("jsonb")
+                    .HasColumnName("options")
+                    .HasComment("平台与认证扩展配置（JSON，不含密钥）");
 
                 b.Property<DateTimeOffset>("UpdatedAt")
                     .HasColumnType("timestamp with time zone")

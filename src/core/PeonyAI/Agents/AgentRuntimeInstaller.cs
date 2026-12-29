@@ -32,7 +32,7 @@ public sealed partial class AgentRuntimeInstaller(
         new("peony", "builtin", ManualGuidance: "Peony 是默认内置智能体，无需单独安装。"),
         new("codex", "npm", "@openai/codex@latest", "codex"),
         new("claude-code", "npm", "@anthropic-ai/claude-code@latest", "claude"),
-        new("github-copilot", "npm", "@github/copilot@latest", "copilot"),
+        new("github-copilot", "builtin", ManualGuidance: "GitHub Copilot 使用应用内置的官方 SDK 运行时，随 Peony AI 版本一并更新。"),
         new("pi-agent", "npm", "@mariozechner/pi-coding-agent@latest", "pi"),
         new("antigravity", "antigravity-script", ExecutableName: "agy"),
         new("acp", "manual", ManualGuidance: "ACP 为通用协议适配器，请在环境变量 PEONYAI_ACP_COMMAND 中配置任意兼容 ACP 的本机可执行命令。"),

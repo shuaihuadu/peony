@@ -83,8 +83,8 @@ public static class PeonyAIServiceCollectionExtensions
         ArgumentNullException.ThrowIfNull(services);
         services.AddSingleton<IAgentAdapter, PeonyAgentAdapter>();
         services.AddPeonyAICodex();
-        services.AddPeonyAIClaudeCode();
         services.AddPeonyAIGithubCopilot();
+        services.AddPeonyAIClaudeCode();
         services.AddPeonyAIPiAgent();
         services.AddPeonyAIAntigravity();
         return services;

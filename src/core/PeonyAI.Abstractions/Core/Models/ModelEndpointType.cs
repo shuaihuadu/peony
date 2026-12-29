@@ -15,6 +15,18 @@ public enum ModelEndpointType
     Anthropic = 2,
     /// <summary>使用 Google Gemini 端点规则。</summary>
     Google = 3,
-    /// <summary>使用 Azure AI 端点规则。</summary>
+    /// <summary>
+    /// 使用 Azure 平台端点规则（兼容 Azure OpenAI、Azure AI Foundry 资源与 Azure AI Project 地址）。
+    /// </summary>
     Azure = 4,
+
+    /// <summary>
+    /// 使用 AWS 平台端点规则。
+    /// </summary>
+    Aws = 5,
+
+    /// <summary>
+    /// 使用 DeepSeek 官方端点规则。
+    /// </summary>
+    DeepSeek = 6,
 }

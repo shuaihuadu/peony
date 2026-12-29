@@ -25,6 +25,16 @@ internal static class ModelEndpointRuleRegistry
             [ModelApiFormat.GeminiGenerateContent],
             allowNoAuthentication: false),
         new StandardModelEndpointRule(
+            ModelEndpointType.DeepSeek,
+            "https://api.deepseek.com/v1/",
+            [ModelApiFormat.OpenAIChatCompletions, ModelApiFormat.AnthropicMessages],
+            allowNoAuthentication: false),
+        new StandardModelEndpointRule(
+            ModelEndpointType.Aws,
+            null,
+            [ModelApiFormat.OpenAIChatCompletions, ModelApiFormat.AnthropicMessages],
+            allowNoAuthentication: false),
+        new StandardModelEndpointRule(
             ModelEndpointType.Custom,
             null,
             [],

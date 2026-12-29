@@ -94,7 +94,7 @@ await import(${JSON.stringify(pathToFileURL(join(desktopDirectory, "out/main/ind
                 await page.getByRole("button", { name: "主页", exact: true }).click();
             }
             expect(await application.evaluate(({ app }) => app.getPath("userData"))).toBe(directory);
-            await expect(page.locator(".pill-btn").filter({ has: page.locator(".agent-dot") }))
+            await expect(page.locator(".pill-btn").filter({ has: page.locator(".agent-badge-avatar") }))
                 .toHaveText("Peony Agent", { timeout: 30_000 });
             await expect(notice).toHaveCount(0);
             expect(existsSync(join(directory, "peonyai.db"))).toBe(true);
@@ -162,7 +162,7 @@ await import(${JSON.stringify(pathToFileURL(join(desktopDirectory, "out/main/ind
                 }, directory);
                 expect(folderStatus).toBe(201);
                 await page.getByRole("button", { name: "定时任务", exact: true }).click();
-                await page.getByRole("button", { name: "+ 添加定时任务", exact: true }).click();
+                await page.getByRole("button", { name: "添加定时任务", exact: true }).click();
                 await page.getByLabel("任务名称", { exact: true }).fill("Packaged interval");
                 await page.locator(".form-textarea").fill("Prepare a test report");
                 await page.getByLabel("重复方式").selectOption("Interval");
@@ -319,7 +319,7 @@ test("model providers and default agent save, edit and reload through real Elect
         const page = await application.firstWindow();
         const agentPicker = page
             .locator(".pill-btn")
-            .filter({ has: page.locator(".agent-dot") });
+            .filter({ has: page.locator(".agent-badge-avatar") });
         await expect(agentPicker).toHaveText("Peony Agent");
         await agentPicker.click();
         await expect(
@@ -398,7 +398,7 @@ test("model providers and default agent save, edit and reload through real Elect
             .getByRole("button", { name: "返回列表", exact: true })
             .click();
         await page
-            .getByRole("button", { name: "模型与密钥", exact: true })
+            .getByRole("button", { name: "AI模型", exact: true })
             .click();
         const cases = [
             ["OpenAIChatCompletions", "Custom", "None"],
@@ -422,7 +422,7 @@ test("model providers and default agent save, edit and reload through real Elect
                     ? deployment
                     : "updated-deployment";
             await page
-                .getByRole("button", { name: "+ 添加模型提供方", exact: true })
+                .getByRole("button", { name: "添加AI模型", exact: true })
                 .click();
             await page.locator("#provider-name").fill(name);
             await page.locator("#provider-service").selectOption(endpointType);
@@ -630,7 +630,7 @@ test("model providers and default agent save, edit and reload through real Elect
         await page.reload();
         await page.getByRole("button", { name: "设置", exact: true }).click();
         await page
-            .getByRole("button", { name: "模型与密钥", exact: true })
+            .getByRole("button", { name: "AI模型", exact: true })
             .click();
         for (const [apiFormat, endpointType, authenticationMethod] of cases) {
             const deployment =
@@ -706,7 +706,7 @@ test("model providers and default agent save, edit and reload through real Elect
         await page.getByRole("button", { name: "Switch to Simplified Chinese" }).click();
         await page.reload();
         await page.getByRole("button", { name: "设置", exact: true }).click();
-        await page.getByRole("button", { name: "模型与密钥", exact: true }).click();
+        await page.getByRole("button", { name: "AI模型", exact: true }).click();
         await expect(automaticRow).toBeVisible();
 
         for (const [name, missing] of [

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { LoaderCircle, Plug } from "lucide-react";
+import { LoaderCircle } from "lucide-react";
 import { AgentIcon } from "../components/agent-icon";
 import { connectionTestFailureDetail, resources } from "../shared/i18n/resources";
 import { viewCopy } from "../shared/i18n/view-copy";
@@ -8,6 +8,7 @@ import {
     hostClient,
     type ModelAuthenticationMethod,
     type ModelProviderConfig,
+    type ModelProviderPreset,
     type ModelApiFormat,
     type ModelEndpointType,
     type UserDefinedAgent,
@@ -27,7 +28,6 @@ const PALETTE = [
 const INSTALLABLE_AGENT_IDS = new Set([
     "codex",
     "claude-code",
-    "github-copilot",
     "pi-agent",
     "antigravity",
 ]);
@@ -37,12 +37,20 @@ const API_FORMATS: ModelApiFormat[] = [
     "AnthropicMessages",
     "GeminiGenerateContent",
 ];
+const API_FORMAT_LABELS: Record<ModelApiFormat, string> = {
+    OpenAIChatCompletions: "OpenAI Chat Completions",
+    OpenAIResponses: "OpenAI Responses",
+    AnthropicMessages: "Anthropic Messages",
+    GeminiGenerateContent: "Gemini Generate Content",
+};
 const ENDPOINT_TYPES: ModelEndpointType[] = [
     "Custom",
     "OpenAI",
     "Anthropic",
     "Google",
     "Azure",
+    "Aws",
+    "DeepSeek",
 ];
 const ENDPOINT_FORMATS: Record<ModelEndpointType, ModelApiFormat[]> = {
     Custom: API_FORMATS,
@@ -50,6 +58,18 @@ const ENDPOINT_FORMATS: Record<ModelEndpointType, ModelApiFormat[]> = {
     Anthropic: ["AnthropicMessages"],
     Google: ["GeminiGenerateContent"],
     Azure: ["OpenAIChatCompletions", "OpenAIResponses", "AnthropicMessages"],
+    Aws: ["OpenAIChatCompletions", "AnthropicMessages"],
+    DeepSeek: ["OpenAIChatCompletions", "AnthropicMessages"],
+};
+const isAzureEndpoint = (endpoint: ModelEndpointType): boolean =>
+    endpoint === "Azure";
+const formatEndpointLabel = (
+    endpoint: ModelEndpointType,
+    customLabel: string,
+): string => {
+    if (endpoint === "Custom") return customLabel;
+    if (endpoint === "Aws") return "AWS";
+    return endpoint;
 };
 const AUTHENTICATION_METHODS: ModelAuthenticationMethod[] = [
     "ApiKey",
@@ -99,6 +119,12 @@ export function SettingsView({ service }: { service: LocalService }) {
     const providersQuery = useQuery({
         queryKey: ["model-providers"],
         queryFn: hostClient.listModelProviders,
+    });
+    const catalogQuery = useQuery({
+        queryKey: ["model-provider-catalog"],
+        queryFn: hostClient.getModelProviderCatalog,
+        enabled: settingsSection === "models",
+        staleTime: 10 * 60 * 1000,
     });
 
     const profiles = profilesQuery.data ?? [];
@@ -159,6 +185,31 @@ export function SettingsView({ service }: { service: LocalService }) {
         setCreatingProvider(false);
     };
 
+    const applyPreset = (preset: ModelProviderPreset) => {
+        const format =
+            typeof preset.apiFormat === "number"
+                ? API_FORMATS[preset.apiFormat]
+                : preset.apiFormat;
+        const endpoint =
+            typeof preset.endpointType === "number"
+                ? ENDPOINT_TYPES[preset.endpointType]
+                : preset.endpointType;
+        const auth =
+            typeof preset.authenticationMethod === "number"
+                ? AUTHENTICATION_METHODS[preset.authenticationMethod]
+                : preset.authenticationMethod;
+        setProviderName(preset.name);
+        setProviderEndpointType(endpoint);
+        setProviderApiFormat(format);
+        setProviderAuthenticationMethod(auth);
+        setProviderBaseUrl(preset.baseUrl ?? "");
+        setProviderModel(preset.defaultModel);
+        setProviderSecret("");
+        setProviderTenantId("");
+        setProviderSubscriptionId("");
+        setProviderClientId("");
+    };
+
     const editProvider = (provider: ModelProviderConfig) => {
         setProviderSecretPending(false);
         setEditingProvider(provider);
@@ -181,9 +232,15 @@ export function SettingsView({ service }: { service: LocalService }) {
                 ? AUTHENTICATION_METHODS[provider.authenticationMethod]
                 : provider.authenticationMethod,
         );
-        setProviderTenantId(provider.tenantId ?? "");
-        setProviderSubscriptionId(provider.subscriptionId ?? "");
-        setProviderClientId(provider.clientId ?? "");
+        setProviderTenantId(
+            provider.options?.tenantId ?? provider.tenantId ?? "",
+        );
+        setProviderSubscriptionId(
+            provider.options?.subscriptionId ?? provider.subscriptionId ?? "",
+        );
+        setProviderClientId(
+            provider.options?.clientId ?? provider.clientId ?? "",
+        );
         setCreatingProvider(true);
     };
 
@@ -373,28 +430,41 @@ export function SettingsView({ service }: { service: LocalService }) {
             typeof editingProvider?.authenticationMethod === "number"
                 ? AUTHENTICATION_METHODS[editingProvider.authenticationMethod]
                 : editingProvider?.authenticationMethod;
+        const azureEndpoint = isAzureEndpoint(providerEndpointType);
         const tenantId =
-            providerEndpointType === "Azure" &&
+            azureEndpoint &&
             (providerAuthenticationMethod === "AzureCli" ||
                 providerAuthenticationMethod === "ClientSecret")
                 ? providerTenantId.trim() || null
                 : null;
         const clientId =
-            providerEndpointType === "Azure" &&
+            azureEndpoint &&
             providerAuthenticationMethod === "ClientSecret"
                 ? providerClientId.trim() || null
                 : null;
         const subscriptionId =
-            providerEndpointType === "Azure" &&
+            azureEndpoint &&
             providerAuthenticationMethod === "AzureCli"
                 ? providerSubscriptionId.trim() || null
                 : null;
+        const options: Record<string, string> = {};
+        if (tenantId) options.tenantId = tenantId;
+        if (clientId) options.clientId = clientId;
+        if (subscriptionId) options.subscriptionId = subscriptionId;
+        const originalTenantId =
+            editingProvider?.options?.tenantId ?? editingProvider?.tenantId ?? null;
+        const originalClientId =
+            editingProvider?.options?.clientId ?? editingProvider?.clientId ?? null;
+        const originalSubscriptionId =
+            editingProvider?.options?.subscriptionId ??
+            editingProvider?.subscriptionId ??
+            null;
         const credentialsChanged =
             editingProvider !== null &&
             (originalAuthenticationMethod !== providerAuthenticationMethod ||
-                editingProvider.tenantId !== tenantId ||
-                editingProvider.clientId !== clientId ||
-                (editingProvider.subscriptionId ?? null) !== subscriptionId);
+                originalTenantId !== tenantId ||
+                originalClientId !== clientId ||
+                originalSubscriptionId !== subscriptionId);
         const requiresSecret =
             providerAuthenticationMethod === "ApiKey" ||
             providerAuthenticationMethod === "ClientSecret";
@@ -424,9 +494,7 @@ export function SettingsView({ service }: { service: LocalService }) {
                 apiFormat: providerApiFormat,
                 endpointType: providerEndpointType,
                 authenticationMethod: providerAuthenticationMethod,
-                tenantId,
-                subscriptionId,
-                clientId,
+                options: Object.keys(options).length > 0 ? options : null,
                 baseUrl: providerBaseUrl.trim() || null,
                 defaultModel: providerModel.trim(),
                 enabled: editingProvider?.enabled ?? true,
@@ -1456,6 +1524,7 @@ export function SettingsView({ service }: { service: LocalService }) {
                             <div className="page-section-head">
                                 <div>
                                     <h2>{t.settings.navModels}</h2>
+                                    <p>{copy.settings.modelsDescription}</p>
                                 </div>
                                 {!creatingProvider && (
                                     <button
@@ -1466,7 +1535,7 @@ export function SettingsView({ service }: { service: LocalService }) {
                                             setCreatingProvider(true);
                                         }}
                                     >
-                                        + {t.models.add}
+                                        {t.models.add}
                                     </button>
                                 )}
                             </div>
@@ -1488,6 +1557,40 @@ export function SettingsView({ service }: { service: LocalService }) {
                                             {t.common.cancel}
                                         </button>
                                     </div>
+                                    {!editingProvider &&
+                                        (catalogQuery.data?.presets.length ?? 0) >
+                                            0 && (
+                                            <div className="form-field">
+                                                <label>{t.models.presets}</label>
+                                                <div
+                                                    style={{
+                                                        display: "flex",
+                                                        flexWrap: "wrap",
+                                                        gap: "6px",
+                                                    }}
+                                                >
+                                                    {catalogQuery.data!.presets.map(
+                                                        (preset) => (
+                                                            <button
+                                                                key={preset.id}
+                                                                type="button"
+                                                                className="btn-secondary"
+                                                                disabled={
+                                                                    savingProvider
+                                                                }
+                                                                onClick={() =>
+                                                                    applyPreset(
+                                                                        preset,
+                                                                    )
+                                                                }
+                                                            >
+                                                                {preset.name}
+                                                            </button>
+                                                        ),
+                                                    )}
+                                                </div>
+                                            </div>
+                                        )}
                                     <div className="form-grid">
                                         <div className="form-field">
                                             <label htmlFor="provider-name">
@@ -1500,6 +1603,109 @@ export function SettingsView({ service }: { service: LocalService }) {
                                                 disabled={savingProvider}
                                                 onChange={(e) =>
                                                     setProviderName(
+                                                        e.target.value,
+                                                    )
+                                                }
+                                            />
+                                        </div>
+                                        <div className="form-field">
+                                            <label htmlFor="provider-service">
+                                                {t.models.serviceType}
+                                            </label>
+                                            <select
+                                                id="provider-service"
+                                                className="form-select"
+                                                disabled={savingProvider}
+                                                value={providerEndpointType}
+                                                onChange={(event) => {
+                                                    const endpoint = event
+                                                        .target
+                                                        .value as ModelEndpointType;
+                                                    setProviderEndpointType(
+                                                        endpoint,
+                                                    );
+                                                    if (
+                                                        !ENDPOINT_FORMATS[
+                                                            endpoint
+                                                        ].includes(
+                                                            providerApiFormat,
+                                                        )
+                                                    )
+                                                        setProviderApiFormat(
+                                                            ENDPOINT_FORMATS[
+                                                                endpoint
+                                                            ][0],
+                                                        );
+                                                    if (
+                                                        isAzureEndpoint(
+                                                            endpoint,
+                                                        ) &&
+                                                        !editingProvider
+                                                    ) {
+                                                        setProviderAuthenticationMethod(
+                                                            "DefaultAzureCredential",
+                                                        );
+                                                        setProviderSecret("");
+                                                        setProviderTenantId("");
+                                                        setProviderSubscriptionId("");
+                                                        setProviderClientId("");
+                                                    } else if (
+                                                        (!isAzureEndpoint(
+                                                            endpoint,
+                                                        ) &&
+                                                            (providerAuthenticationMethod ===
+                                                                "AzureCli" ||
+                                                                providerAuthenticationMethod ===
+                                                                    "ClientSecret" ||
+                                                                providerAuthenticationMethod ===
+                                                                    "DefaultAzureCredential")) ||
+                                                        (endpoint !== "Custom" &&
+                                                            providerAuthenticationMethod ===
+                                                                "None")
+                                                    )
+                                                        setProviderAuthenticationMethod(
+                                                            "ApiKey",
+                                                        );
+                                                }}
+                                            >
+                                                <option value="Azure">
+                                                    Azure
+                                                </option>
+                                                <option value="OpenAI">
+                                                    OpenAI
+                                                </option>
+                                                <option value="Anthropic">
+                                                    Anthropic
+                                                </option>
+                                                <option value="Aws">
+                                                    AWS
+                                                </option>
+                                                <option value="Google">
+                                                    Google
+                                                </option>
+                                                <option value="DeepSeek">
+                                                    DeepSeek
+                                                </option>
+                                                <option value="Custom">
+                                                    {t.models.compatible}
+                                                </option>
+                                            </select>
+                                        </div>
+                                        <div className="form-field">
+                                            <label htmlFor="provider-model">
+                                                {isAzureEndpoint(
+                                                    providerEndpointType,
+                                                )
+                                                    ? t.models.deployment
+                                                    : t.models.model}
+                                            </label>
+                                            <input
+                                                id="provider-model"
+                                                disabled={savingProvider}
+                                                className="form-input"
+                                                value={providerModel}
+                                                onChange={(e) =>
+                                                    setProviderModel(
                                                         e.target.value,
                                                     )
                                                 }
@@ -1538,107 +1744,22 @@ export function SettingsView({ service }: { service: LocalService }) {
                                                         key={format}
                                                         value={format}
                                                     >
-                                                        {format}
+                                                        {
+                                                            API_FORMAT_LABELS[
+                                                                format
+                                                            ]
+                                                        }
                                                     </option>
                                                 ))}
                                             </select>
                                         </div>
                                         <div className="form-field">
-                                            <label htmlFor="provider-service">
-                                                {t.models.serviceType}
-                                            </label>
-                                            <select
-                                                id="provider-service"
-                                                className="form-select"
-                                                disabled={savingProvider}
-                                                value={providerEndpointType}
-                                                onChange={(event) => {
-                                                    const endpoint = event
-                                                        .target
-                                                        .value as ModelEndpointType;
-                                                    setProviderEndpointType(
-                                                        endpoint,
-                                                    );
-                                                    if (
-                                                        !ENDPOINT_FORMATS[
-                                                            endpoint
-                                                        ].includes(
-                                                            providerApiFormat,
-                                                        )
-                                                    )
-                                                        setProviderApiFormat(
-                                                            ENDPOINT_FORMATS[
-                                                                endpoint
-                                                            ][0],
-                                                        );
-                                                    if (
-                                                        endpoint === "Azure" &&
-                                                        !editingProvider
-                                                    ) {
-                                                        setProviderAuthenticationMethod(
-                                                            "DefaultAzureCredential",
-                                                        );
-                                                        setProviderSecret("");
-                                                        setProviderTenantId("");
-                                                        setProviderSubscriptionId("");
-                                                        setProviderClientId("");
-                                                    } else if (
-                                                        (endpoint !== "Azure" &&
-                                                            (providerAuthenticationMethod ===
-                                                                "AzureCli" ||
-                                                                providerAuthenticationMethod ===
-                                                                    "ClientSecret" ||
-                                                                providerAuthenticationMethod ===
-                                                                    "DefaultAzureCredential")) ||
-                                                        (endpoint !== "Custom" &&
-                                                            providerAuthenticationMethod ===
-                                                                "None")
-                                                    )
-                                                        setProviderAuthenticationMethod(
-                                                            "ApiKey",
-                                                        );
-                                                }}
-                                            >
-                                                <option value="Custom">
-                                                    {t.models.compatible}
-                                                </option>
-                                                <option value="OpenAI">
-                                                    OpenAI
-                                                </option>
-                                                <option value="Anthropic">
-                                                    Anthropic
-                                                </option>
-                                                <option value="Google">
-                                                    Google
-                                                </option>
-                                                <option value="Azure">
-                                                    Azure
-                                                </option>
-                                            </select>
-                                        </div>
-                                        <div className="form-field">
-                                            <label htmlFor="provider-model">
-                                                {providerEndpointType ===
-                                                "Azure"
-                                                    ? t.models.deployment
-                                                    : t.models.model}
-                                            </label>
-                                            <input
-                                                id="provider-model"
-                                                disabled={savingProvider}
-                                                className="form-input"
-                                                value={providerModel}
-                                                onChange={(e) =>
-                                                    setProviderModel(
-                                                        e.target.value,
-                                                    )
-                                                }
-                                            />
-                                        </div>
-                                        <div className="form-field">
                                             <label htmlFor="provider-endpoint">
-                                                {providerEndpointType ===
-                                                    "Azure" ||
+                                                {isAzureEndpoint(
+                                                    providerEndpointType,
+                                                ) ||
+                                                providerEndpointType ===
+                                                    "Aws" ||
                                                 providerEndpointType ===
                                                     "Custom"
                                                     ? t.models.endpoint
@@ -1652,8 +1773,14 @@ export function SettingsView({ service }: { service: LocalService }) {
                                                 placeholder={
                                                     providerEndpointType ===
                                                     "Azure"
-                                                        ? "https://resource.openai.azure.com"
-                                                        : "http://127.0.0.1:11434/v1"
+                                                        ? "https://resource.services.ai.azure.com"
+                                                        : providerEndpointType ===
+                                                            "Aws"
+                                                          ? "https://bedrock-runtime.us-east-1.amazonaws.com"
+                                                          : providerEndpointType ===
+                                                              "DeepSeek"
+                                                            ? "https://api.deepseek.com/v1"
+                                                            : "http://127.0.0.1:11434/v1"
                                                 }
                                                 onChange={(e) =>
                                                     setProviderBaseUrl(
@@ -1662,70 +1789,83 @@ export function SettingsView({ service }: { service: LocalService }) {
                                                 }
                                             />
                                         </div>
-                                    </div>
-                                    {
-                                        <div className="form-grid">
-                                            <div className="form-field">
-                                                <label htmlFor="provider-authentication">
-                                                    {t.models.authentication}
-                                                </label>
-                                                <select
-                                                    id="provider-authentication"
-                                                    className="form-select"
-                                                    value={
-                                                        providerAuthenticationMethod
-                                                    }
-                                                    disabled={savingProvider}
-                                                    onChange={(event) => {
-                                                        setProviderAuthenticationMethod(
-                                                            event.target
-                                                                .value as ModelAuthenticationMethod,
-                                                        );
-                                                        setProviderSecret("");
-                                                        setProviderTenantId("");
-                                                        setProviderSubscriptionId(
-                                                            "",
-                                                        );
-                                                        setProviderClientId("");
-                                                    }}
-                                                >
-                                                    {providerEndpointType === "Azure" && (
-                                                        <option value="DefaultAzureCredential">
-                                                            {t.models.defaultAzureCredential}
-                                                        </option>
-                                                    )}
-                                                    <option value="ApiKey">
-                                                        {t.models.apiKey}
+                                        <div className="form-field">
+                                            <label htmlFor="provider-authentication">
+                                                {t.models.authentication}
+                                            </label>
+                                            <select
+                                                id="provider-authentication"
+                                                className="form-select"
+                                                value={
+                                                    providerAuthenticationMethod
+                                                }
+                                                disabled={savingProvider}
+                                                onChange={(event) => {
+                                                    setProviderAuthenticationMethod(
+                                                        event.target
+                                                            .value as ModelAuthenticationMethod,
+                                                    );
+                                                    setProviderSecret("");
+                                                    setProviderTenantId("");
+                                                    setProviderSubscriptionId(
+                                                        "",
+                                                    );
+                                                    setProviderClientId("");
+                                                }}
+                                            >
+                                                {isAzureEndpoint(
+                                                    providerEndpointType,
+                                                ) && (
+                                                    <option value="DefaultAzureCredential">
+                                                        {
+                                                            t.models
+                                                                .defaultAzureCredential
+                                                        }
                                                     </option>
-                                                    {providerEndpointType ===
-                                                        "Azure" && (
-                                                        <option value="AzureCli">
-                                                            {t.models.azureCli}
-                                                        </option>
-                                                    )}
-                                                    {providerEndpointType ===
-                                                        "Azure" && (
-                                                        <option value="ClientSecret">
+                                                )}
+                                                <option value="ApiKey">
+                                                    {t.models.apiKey}
+                                                </option>
+                                                {isAzureEndpoint(
+                                                    providerEndpointType,
+                                                ) && (
+                                                    <option value="AzureCli">
+                                                        {t.models.azureCli}
+                                                    </option>
+                                                )}
+                                                {isAzureEndpoint(
+                                                    providerEndpointType,
+                                                ) && (
+                                                    <option value="ClientSecret">
+                                                        {
+                                                            t.models
+                                                                .clientSecretAuth
+                                                        }
+                                                    </option>
+                                                )}
+                                                {providerEndpointType ===
+                                                    "Custom" &&
+                                                    providerApiFormat !==
+                                                        "GeminiGenerateContent" && (
+                                                        <option value="None">
                                                             {
                                                                 t.models
-                                                                    .clientSecretAuth
+                                                                    .noAuthentication
                                                             }
                                                         </option>
                                                     )}
-                                                    {providerEndpointType ===
-                                                        "Custom" &&
-                                                        providerApiFormat !==
-                                                            "GeminiGenerateContent" && (
-                                                            <option value="None">
-                                                                {
-                                                                    t.models
-                                                                        .noAuthentication
-                                                                }
-                                                            </option>
-                                                        )}
-                                                </select>
-                                            </div>
-                                            {providerEndpointType === "Azure" &&
+                                            </select>
+                                        </div>
+                                    </div>
+                                    {isAzureEndpoint(providerEndpointType) &&
+                                        (providerAuthenticationMethod ===
+                                            "AzureCli" ||
+                                            providerAuthenticationMethod ===
+                                                "ClientSecret") && (
+                                        <div className="form-grid">
+                                            {isAzureEndpoint(
+                                                providerEndpointType,
+                                            ) &&
                                                 (providerAuthenticationMethod === "AzureCli" ||
                                                     providerAuthenticationMethod === "ClientSecret") && (
                                                     <div className="form-field">
@@ -1805,7 +1945,7 @@ export function SettingsView({ service }: { service: LocalService }) {
                                                 </div>
                                             )}
                                         </div>
-                                    }
+                                    )}
                                     {(providerAuthenticationMethod ===
                                         "ApiKey" ||
                                         providerAuthenticationMethod ===
@@ -1835,7 +1975,7 @@ export function SettingsView({ service }: { service: LocalService }) {
                                     <div className="profile-actions">
                                         <button
                                             disabled={savingProvider}
-                                            className="btn-primary"
+                                            className="btn-primary ms-auto"
                                             type="button"
                                             onClick={() =>
                                                 void handleSaveProvider()
@@ -1860,10 +2000,25 @@ export function SettingsView({ service }: { service: LocalService }) {
                                                 {p.name} · {p.defaultModel}
                                             </h4>
                                             <p>
-                                                {typeof p.apiFormat === "number"
-                                                    ? API_FORMATS[p.apiFormat]
-                                                    : p.apiFormat}
-                                                {` · ${typeof p.endpointType === "number" ? ENDPOINT_TYPES[p.endpointType] : p.endpointType}`}
+                                                {
+                                                    API_FORMAT_LABELS[
+                                                        typeof p.apiFormat ===
+                                                        "number"
+                                                            ? API_FORMATS[
+                                                                  p.apiFormat
+                                                              ]
+                                                            : p.apiFormat
+                                                    ]
+                                                }
+                                                {` · ${formatEndpointLabel(
+                                                    typeof p.endpointType ===
+                                                        "number"
+                                                        ? ENDPOINT_TYPES[
+                                                              p.endpointType
+                                                          ]
+                                                        : p.endpointType,
+                                                    t.models.compatible,
+                                                )}`}
                                                 {` · ${typeof p.authenticationMethod === "number" ? AUTHENTICATION_METHODS[p.authenticationMethod] : p.authenticationMethod}`}
                                                 {p.baseUrl
                                                     ? ` · ${p.baseUrl}`
@@ -1888,7 +2043,7 @@ export function SettingsView({ service }: { service: LocalService }) {
                                                         null || savingProvider
                                                 }
                                                 aria-busy={testingProviderId === p.id}
-                                                className="btn-secondary"
+                                                className="btn-secondary relative"
                                                 type="button"
                                                 onClick={async () => {
                                                     setTestingProviderId(p.id);
@@ -1915,12 +2070,21 @@ export function SettingsView({ service }: { service: LocalService }) {
                                                     }
                                                 }}
                                             >
-                                                {testingProviderId === p.id ? (
-                                                    <LoaderCircle aria-hidden="true" className="size-3.5 shrink-0 motion-safe:animate-spin" />
-                                                ) : (
-                                                    <Plug aria-hidden="true" className="size-3.5 shrink-0" />
+                                                <span
+                                                    className={
+                                                        testingProviderId === p.id
+                                                            ? "opacity-0"
+                                                            : undefined
+                                                    }
+                                                >
+                                                    {t.common.test}
+                                                </span>
+                                                {testingProviderId === p.id && (
+                                                    <LoaderCircle
+                                                        aria-hidden="true"
+                                                        className="absolute inset-0 m-auto size-3.5 motion-safe:animate-spin"
+                                                    />
                                                 )}
-                                                {t.common.test}
                                             </button>
                                             <button
                                                 disabled={

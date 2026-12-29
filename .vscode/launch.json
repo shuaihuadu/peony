@@ -5,7 +5,7 @@
       "name": "PeonyAI: Aspire AppHost",
       "type": "dotnet",
       "request": "launch",
-      "projectPath": "${workspaceFolder}/src/core/PeonyAI.AppHost/PeonyAI.AppHost.csproj"
+      "projectPath": "${workspaceFolder}/src/app/PeonyAI.AppHost/PeonyAI.AppHost.csproj"
     }
   ]
 }

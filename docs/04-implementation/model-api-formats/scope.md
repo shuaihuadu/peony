@@ -148,3 +148,26 @@ flowchart TD
 - `dotnet build PeonyAI.slnx --configuration Release` 和 `dotnet test --project tests/PeonyAI.Tests/PeonyAI.Tests.csproj --configuration Release` 通过，167 项测试通过。覆盖官方端点和身份字段校验、三种协议的受控令牌请求、临时 SQLite 认证配置写入与重读，以及三种数据库的 EF 模型与迁移一致性。
 - 桌面构建和 lint 通过，18 项 Vitest 通过。聚焦的真实 Electron 用例通过，覆盖新建 Azure 的默认选择、八组认证配置保存与重开、默认凭据不可用时的提示、双语选项及窄窗口深色布局。测试使用隔离宿主和临时数据库，不调用真实 Azure 或本机登录。
 - 未验证实际 Azure 身份和部署权限，也未运行跨平台安装包验证。现有开发与安装版配置未迁移或重启。
+
+## 9. 拟议决策：可扩展云厂商与预设目录（阶段 1）
+
+目标是在不破坏现有 4 种协议（`OpenAIChatCompletions`、`OpenAIResponses`、`AnthropicMessages`、`GeminiGenerateContent`）和现有配置能力的前提下，把模型配置底座升级为「预设目录 + 平台端点规则 + 独立认证策略 + 协议适配」四层正交结构，为后续接入 Azure AI Foundry / Azure AI Project、Google Vertex AI、AWS Bedrock 等云平台做好扩展底座，且无需每加一个云厂商就改数据库表或重写前端表单。
+
+| 可复用能力 | 现状 | 拟实施方式 |
+| --- | --- | --- |
+| [ModelEndpointRuleRegistry](../../../src/core/PeonyAI/Models/ModelEndpointRuleRegistry.cs) 与 [IModelEndpointRule](../../../src/core/PeonyAI/Models/IModelEndpointRule.cs) | 已按 `EndpointType` 查表分发校验和路由，尚只支持硬编码的 5 个枚举值 | 升级为 DI 注入的端点规则策略，扩展元数据和字段声明，新增 Azure AI Foundry / AI Project 路径解析支持 |
+| [ModelProviderConfig](../../../src/core/PeonyAI.Abstractions/Core/Models/ModelProviderConfig.cs) 与 [ModelProviderEntity](../../../src/providers/persistence/PeonyAI.Persistence.EntityFrameworkCore/Entities/ModelProviderEntity.cs) | 平铺 `TenantId`、`ClientId`、`SubscriptionId` 三个 Azure 专用列 | 新增可扩展的非敏感参数字典 `Options`（关系库以 JSON 列存储：PostgreSQL `jsonb`、SQL Server `json`、SQLite 文本），保留现有三个属性的兼容访问或按确认策略收敛 |
+| [IModelSecretStore](../../../src/core/PeonyAI.Abstractions/Core/Models/IModelSecretStore.cs) 与 Electron `safeStorage` | 每个 `providerId` 仅存单个明文字符串 | 扩展为支持命名凭据键值对（如 `apiKey`、`clientSecret`、`accessKeyId`/`secretAccessKey`），保留既有单密钥兼容入口，主进程仍统一用 `safeStorage` 加密 |
+| [ModelProvidersController](../../../src/webapi/PeonyAI.Api/Controllers/ModelProvidersController.cs) 与 [settings-view.tsx](../../../src/app/desktop/src/views/settings-view.tsx) | 前端手写平台、协议、认证组合的显示分支 | 新增 `GET /api/models/providers/catalog` 只读目录接口，下发厂商预设（OpenAI / Anthropic / DeepSeek / Google Gemini / Ollama / Azure OpenAI & Foundry / Azure AI Project / 自定义）与字段 Schema；前端改为预设快速填充 + 元数据驱动表单 |
+
+- **本轮包含（阶段 1）**：底座升级（`Options` JSON 列 + 多键安全存储）、`GET /api/models/providers/catalog` 预设与字段元数据接口、Azure AI Foundry / Azure AI Project 端点规则支持、桌面端预设选择器与元数据驱动表单重构。
+- **本轮不包含（留待阶段 2）**：Google Vertex AI SDK/ADC 真实接入、AWS Bedrock SDK/SigV4 真实接入与 `AwsBedrockConverse` 协议、外部 CLI（Codex/Pi）模型选择器联动。阶段 1 完成后，阶段 2 新增云厂商只需注册新的端点规则、认证策略与（必要时的）协议策略，不再改动数据库结构或重写前端表单。
+- 详细文件边界、步骤与验收见 [可扩展云厂商底座简报](extensible-cloud-providers/ai-task-brief.md)。
+
+### 9.1. 阶段 1 实施验证（2026-12-29）
+
+- Owner 确认采用**方案 B（重建精简）**：`model_providers` 表移除 `tenant_id` / `subscription_id` / `client_id`，收拢为固定 10 列，新增 `options` JSON 列（PostgreSQL `jsonb`、SQL Server `json`、SQLite `TEXT`）；三个数据库 Provider 已通过 EF CLI 重新生成 `InitialWorkspace`。
+- `dotnet build PeonyAI.slnx --configuration Release --no-restore`：16 个项目 0 错误、0 警告。
+- `dotnet test --project tests/PeonyAI.Tests/PeonyAI.Tests.csproj --configuration Release --no-build`：179/179 通过（新增 Azure AI Project 路径与路由校验、多键凭据包读写与单键回退、8 项厂商预设与 6 种端点目录测试；更新 SQLite/PostgreSQL/SQL Server 模型测试断言 `model_providers` 为 10 列且 `options` 列类型正确）。
+- 三个 Provider 执行 `dotnet ef migrations has-pending-model-changes` 均确认无待迁移模型变化；未连接真实 PostgreSQL / SQL Server 实例或真实云端凭据，未改动用户既有开发数据库文件。
+- `npm --prefix src/app/desktop run lint -- --ignore-pattern 'resources/local-host/**'`、`npm --prefix src/app/desktop run test`（42/42 通过）与 `npm --prefix src/app/desktop run test:e2e`（12/12 真实 Electron 端到端用例通过，含真实 Migrator + API + Electron `safeStorage` 模型配置读写重载）。

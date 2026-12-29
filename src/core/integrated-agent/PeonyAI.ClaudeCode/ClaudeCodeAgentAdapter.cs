@@ -97,6 +97,12 @@ public sealed class ClaudeCodeAgentAdapter(IExternalProcessRunner processRunner)
             args.Add(request.ModelId.Trim());
         }
 
+        if (MapReasoningEffort(request.ReasoningEffort) is { Length: > 0 } effort)
+        {
+            args.Add("--effort");
+            args.Add(effort);
+        }
+
         if (!string.IsNullOrWhiteSpace(request.ExternalSessionId))
         {
             args.Add("--resume");
@@ -111,6 +117,17 @@ public sealed class ClaudeCodeAgentAdapter(IExternalProcessRunner processRunner)
 
         return args;
     }
+
+    private static string? MapReasoningEffort(AgentReasoningEffort? effort) =>
+        effort switch
+        {
+            AgentReasoningEffort.None => "low",
+            AgentReasoningEffort.Low => "low",
+            AgentReasoningEffort.Medium => "medium",
+            AgentReasoningEffort.High => "high",
+            AgentReasoningEffort.ExtraHigh => "max",
+            _ => null,
+        };
 
     /// <summary>
     /// 解析 Claude Code `--output-format stream-json` 输出的单行 JSON 帧并映射为统一事件。

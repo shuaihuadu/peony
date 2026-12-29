@@ -2,34 +2,39 @@
 using System;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
-using PeonyAI.Persistence.EntityFrameworkCore.Sqlite;
+using PeonyAI.Persistence.EntityFrameworkCore.SqlServer;
 
 #nullable disable
 
-namespace PeonyAI.Persistence.EntityFrameworkCore.Sqlite.Migrations;
+namespace PeonyAI.Persistence.EntityFrameworkCore.SqlServer.Migrations;
 
-[DbContext(typeof(SqliteWorkspaceContext))]
-[Migration("20261220140840_InitialWorkspace")]
-partial class _20261220140840_InitialWorkspace
+[DbContext(typeof(SqlServerWorkspaceContext))]
+[Migration("20261229112039_InitialWorkspace")]
+partial class _20261229112039_InitialWorkspace
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
     {
 #pragma warning disable 612, 618
-        modelBuilder.HasAnnotation("ProductVersion", "11.0.1");
+        modelBuilder
+            .HasAnnotation("ProductVersion", "11.0.1")
+            .HasAnnotation("Relational:MaxIdentifierLength", 128);
+
+        SqlServerModelBuilderExtensions.UseIdentityColumns(modelBuilder);
 
         modelBuilder.Entity("PeonyAI.Persistence.EntityFrameworkCore.AppSettingEntity", b =>
             {
                 b.Property<string>("Key")
-                    .HasColumnType("TEXT")
+                    .HasColumnType("nvarchar(450)")
                     .HasColumnName("key")
                     .HasComment("设置键");
 
                 b.Property<string>("Value")
                     .IsRequired()
-                    .HasColumnType("TEXT")
+                    .HasColumnType("json")
                     .HasColumnName("value")
                     .HasComment("设置内容");
 
@@ -45,42 +50,40 @@ partial class _20261220140840_InitialWorkspace
         modelBuilder.Entity("PeonyAI.Persistence.EntityFrameworkCore.ApprovalEntity", b =>
             {
                 b.Property<string>("Id")
-                    .HasColumnType("TEXT")
+                    .HasColumnType("nvarchar(450)")
                     .HasColumnName("id")
                     .HasComment("审批标识");
 
-                b.Property<string>("CreatedAt")
-                    .IsRequired()
-                    .HasColumnType("TEXT")
+                b.Property<DateTimeOffset>("CreatedAt")
+                    .HasColumnType("datetimeoffset")
                     .HasColumnName("created_at")
                     .HasComment("创建时间");
 
                 b.Property<string>("Preview")
                     .IsRequired()
-                    .HasColumnType("TEXT")
+                    .HasColumnType("nvarchar(max)")
                     .HasColumnName("preview")
                     .HasComment("审批预览");
 
-                b.Property<string>("ResolvedAt")
-                    .HasColumnType("TEXT")
+                b.Property<DateTimeOffset?>("ResolvedAt")
+                    .HasColumnType("datetimeoffset")
                     .HasColumnName("resolved_at")
                     .HasComment("处理时间");
 
                 b.Property<string>("Status")
                     .IsRequired()
-                    .HasColumnType("TEXT")
+                    .HasColumnType("nvarchar(max)")
                     .HasColumnName("status")
                     .HasComment("审批状态");
 
-                b.Property<string>("TaskId")
-                    .IsRequired()
-                    .HasColumnType("TEXT")
+                b.Property<Guid>("TaskId")
+                    .HasColumnType("uniqueidentifier")
                     .HasColumnName("task_id")
                     .HasComment("任务标识");
 
                 b.Property<string>("Title")
                     .IsRequired()
-                    .HasColumnType("TEXT")
+                    .HasColumnType("nvarchar(max)")
                     .HasColumnName("title")
                     .HasComment("审批标题");
 
@@ -98,47 +101,45 @@ partial class _20261220140840_InitialWorkspace
 
         modelBuilder.Entity("PeonyAI.Persistence.EntityFrameworkCore.FileChangeEntity", b =>
             {
-                b.Property<string>("Id")
-                    .HasColumnType("TEXT")
+                b.Property<Guid>("Id")
+                    .HasColumnType("uniqueidentifier")
                     .HasColumnName("id")
                     .HasComment("变更标识");
 
                 b.Property<string>("BackupBlobPath")
-                    .HasColumnType("TEXT")
+                    .HasColumnType("nvarchar(max)")
                     .HasColumnName("backup_blob_path")
                     .HasComment("备份文件路径");
 
                 b.Property<string>("ChangeType")
                     .IsRequired()
-                    .HasColumnType("TEXT")
+                    .HasColumnType("nvarchar(max)")
                     .HasColumnName("change_type")
                     .HasComment("变更类型");
 
-                b.Property<string>("CreatedAt")
-                    .IsRequired()
-                    .HasColumnType("TEXT")
+                b.Property<DateTimeOffset>("CreatedAt")
+                    .HasColumnType("datetimeoffset")
                     .HasColumnName("created_at")
                     .HasComment("创建时间");
 
                 b.Property<string>("DiffPreview")
-                    .HasColumnType("TEXT")
+                    .HasColumnType("nvarchar(max)")
                     .HasColumnName("diff_preview")
                     .HasComment("文本差异摘要");
 
                 b.Property<string>("RelativePath")
                     .IsRequired()
-                    .HasColumnType("TEXT")
+                    .HasColumnType("nvarchar(max)")
                     .HasColumnName("relative_path")
                     .HasComment("相对路径");
 
                 b.Property<bool>("Restored")
-                    .HasColumnType("INTEGER")
+                    .HasColumnType("bit")
                     .HasColumnName("restored")
                     .HasComment("是否已恢复");
 
-                b.Property<string>("TaskId")
-                    .IsRequired()
-                    .HasColumnType("TEXT")
+                b.Property<Guid>("TaskId")
+                    .HasColumnType("uniqueidentifier")
                     .HasColumnName("task_id")
                     .HasComment("任务标识");
 
@@ -156,32 +157,30 @@ partial class _20261220140840_InitialWorkspace
 
         modelBuilder.Entity("PeonyAI.Persistence.EntityFrameworkCore.FolderEntity", b =>
             {
-                b.Property<string>("Id")
-                    .HasColumnType("TEXT")
+                b.Property<Guid>("Id")
+                    .HasColumnType("uniqueidentifier")
                     .HasColumnName("id")
                     .HasComment("文件夹标识");
 
-                b.Property<string>("CreatedAt")
-                    .IsRequired()
-                    .HasColumnType("TEXT")
+                b.Property<DateTimeOffset>("CreatedAt")
+                    .HasColumnType("datetimeoffset")
                     .HasColumnName("created_at")
                     .HasComment("创建时间");
 
                 b.Property<string>("Name")
                     .IsRequired()
-                    .HasColumnType("TEXT")
+                    .HasColumnType("nvarchar(max)")
                     .HasColumnName("name")
                     .HasComment("展示名称");
 
                 b.Property<string>("Path")
                     .IsRequired()
-                    .HasColumnType("TEXT")
+                    .HasColumnType("nvarchar(450)")
                     .HasColumnName("path")
                     .HasComment("绝对路径");
 
-                b.Property<string>("UpdatedAt")
-                    .IsRequired()
-                    .HasColumnType("TEXT")
+                b.Property<DateTimeOffset>("UpdatedAt")
+                    .HasColumnType("datetimeoffset")
                     .HasColumnName("updated_at")
                     .HasComment("更新时间");
 
@@ -201,36 +200,35 @@ partial class _20261220140840_InitialWorkspace
         modelBuilder.Entity("PeonyAI.Persistence.EntityFrameworkCore.McpServerEntity", b =>
             {
                 b.Property<string>("Id")
-                    .HasColumnType("TEXT")
+                    .HasColumnType("nvarchar(450)")
                     .HasColumnName("id")
                     .HasComment("服务标识");
 
-                b.Property<string>("CreatedAt")
-                    .IsRequired()
-                    .HasColumnType("TEXT")
+                b.Property<DateTimeOffset>("CreatedAt")
+                    .HasColumnType("datetimeoffset")
                     .HasColumnName("created_at")
                     .HasComment("创建时间");
 
                 b.Property<bool>("Enabled")
-                    .HasColumnType("INTEGER")
+                    .HasColumnType("bit")
                     .HasColumnName("enabled")
                     .HasComment("是否启用");
 
                 b.Property<string>("Endpoint")
                     .IsRequired()
-                    .HasColumnType("TEXT")
+                    .HasColumnType("nvarchar(max)")
                     .HasColumnName("endpoint")
                     .HasComment("命令或服务地址");
 
                 b.Property<string>("Name")
                     .IsRequired()
-                    .HasColumnType("TEXT")
+                    .HasColumnType("nvarchar(max)")
                     .HasColumnName("name")
                     .HasComment("展示名称");
 
                 b.Property<string>("TransportType")
                     .IsRequired()
-                    .HasColumnType("TEXT")
+                    .HasColumnType("nvarchar(max)")
                     .HasColumnName("transport_type")
                     .HasComment("传输类型");
 
@@ -246,68 +244,57 @@ partial class _20261220140840_InitialWorkspace
         modelBuilder.Entity("PeonyAI.Persistence.EntityFrameworkCore.ModelProviderEntity", b =>
             {
                 b.Property<string>("Id")
-                    .HasColumnType("TEXT")
+                    .HasColumnType("nvarchar(450)")
                     .HasColumnName("id")
                     .HasComment("提供方标识");
 
                 b.Property<string>("ApiFormat")
                     .IsRequired()
-                    .HasColumnType("TEXT")
+                    .HasColumnType("nvarchar(max)")
                     .HasColumnName("api_format")
                     .HasComment("协议类型");
 
                 b.Property<string>("AuthenticationMethod")
                     .IsRequired()
-                    .HasColumnType("TEXT")
+                    .HasColumnType("nvarchar(max)")
                     .HasColumnName("authentication_method")
                     .HasComment("认证方式");
 
                 b.Property<string>("BaseUrl")
-                    .HasColumnType("TEXT")
+                    .HasColumnType("nvarchar(max)")
                     .HasColumnName("base_url")
                     .HasComment("服务端点");
 
-                b.Property<string>("ClientId")
-                    .HasColumnType("TEXT")
-                    .HasColumnName("client_id")
-                    .HasComment("Entra ID 应用标识");
-
                 b.Property<string>("DefaultModel")
                     .IsRequired()
-                    .HasColumnType("TEXT")
+                    .HasColumnType("nvarchar(max)")
                     .HasColumnName("default_model")
                     .HasComment("默认模型");
 
                 b.Property<bool>("Enabled")
-                    .HasColumnType("INTEGER")
+                    .HasColumnType("bit")
                     .HasColumnName("enabled")
                     .HasComment("是否启用");
 
                 b.Property<string>("EndpointType")
                     .IsRequired()
-                    .HasColumnType("TEXT")
+                    .HasColumnType("nvarchar(max)")
                     .HasColumnName("endpoint_type")
                     .HasComment("服务端点类型");
 
                 b.Property<string>("Name")
                     .IsRequired()
-                    .HasColumnType("TEXT")
+                    .HasColumnType("nvarchar(max)")
                     .HasColumnName("name")
                     .HasComment("展示名称");
 
-                b.Property<string>("SubscriptionId")
-                    .HasColumnType("TEXT")
-                    .HasColumnName("subscription_id")
-                    .HasComment("Azure CLI 订阅标识");
+                b.Property<string>("Options")
+                    .HasColumnType("json")
+                    .HasColumnName("options")
+                    .HasComment("平台与认证扩展配置（JSON，不含密钥）");
 
-                b.Property<string>("TenantId")
-                    .HasColumnType("TEXT")
-                    .HasColumnName("tenant_id")
-                    .HasComment("Entra ID 租户标识");
-
-                b.Property<string>("UpdatedAt")
-                    .IsRequired()
-                    .HasColumnType("TEXT")
+                b.Property<DateTimeOffset>("UpdatedAt")
+                    .HasColumnType("datetimeoffset")
                     .HasColumnName("updated_at")
                     .HasComment("更新时间");
 
@@ -323,87 +310,85 @@ partial class _20261220140840_InitialWorkspace
         modelBuilder.Entity("PeonyAI.Persistence.EntityFrameworkCore.ScheduleEntity", b =>
             {
                 b.Property<string>("Id")
-                    .HasColumnType("TEXT")
+                    .HasColumnType("nvarchar(450)")
                     .HasColumnName("id")
                     .HasComment("计划标识");
 
                 b.Property<string>("AgentId")
                     .IsRequired()
-                    .HasColumnType("TEXT")
+                    .HasColumnType("nvarchar(max)")
                     .HasColumnName("agent_id")
                     .HasComment("智能体标识");
 
                 b.Property<bool>("Enabled")
-                    .HasColumnType("INTEGER")
+                    .HasColumnType("bit")
                     .HasColumnName("enabled")
                     .HasComment("是否启用");
 
-                b.Property<string>("FolderId")
-                    .IsRequired()
-                    .HasColumnType("TEXT")
+                b.Property<Guid>("FolderId")
+                    .HasColumnType("uniqueidentifier")
                     .HasColumnName("folder_id")
                     .HasComment("目标文件夹标识");
 
                 b.Property<string>("LastRunSummary")
-                    .HasColumnType("TEXT")
+                    .HasColumnType("nvarchar(max)")
                     .HasColumnName("last_run_summary")
                     .HasComment("最近执行摘要");
 
                 b.Property<string>("Name")
                     .IsRequired()
-                    .HasColumnType("TEXT")
+                    .HasColumnType("nvarchar(max)")
                     .HasColumnName("name")
                     .HasComment("任务名称");
 
                 b.Property<string>("Prompt")
                     .IsRequired()
-                    .HasColumnType("TEXT")
+                    .HasColumnType("nvarchar(max)")
                     .HasColumnName("prompt")
                     .HasComment("执行内容");
 
                 b.Property<string>("TimeZoneId")
-                    .HasColumnType("TEXT")
+                    .HasColumnType("nvarchar(max)")
                     .HasColumnName("time_zone_id")
                     .HasComment("IANA 时区标识");
 
                 b.Property<DateOnly?>("TriggerDate")
-                    .HasColumnType("TEXT")
+                    .HasColumnType("date")
                     .HasColumnName("trigger_date")
                     .HasComment("本地执行日期");
 
                 b.Property<int?>("TriggerDayOfMonth")
-                    .HasColumnType("INTEGER")
+                    .HasColumnType("int")
                     .HasColumnName("trigger_day_of_month")
                     .HasComment("每月执行日期");
 
                 b.Property<int?>("TriggerIntervalMinutes")
-                    .HasColumnType("INTEGER")
+                    .HasColumnType("int")
                     .HasColumnName("trigger_interval_minutes")
                     .HasComment("执行间隔分钟数");
 
                 b.Property<int>("TriggerKind")
-                    .HasColumnType("INTEGER")
+                    .HasColumnType("int")
                     .HasColumnName("trigger_kind")
                     .HasComment("触发器类型");
 
-                b.Property<string>("TriggerStartAt")
-                    .HasColumnType("TEXT")
+                b.Property<DateTimeOffset?>("TriggerStartAt")
+                    .HasColumnType("datetimeoffset")
                     .HasColumnName("trigger_start_at")
                     .HasComment("间隔起算时刻");
 
                 b.Property<TimeOnly?>("TriggerTime")
-                    .HasColumnType("TEXT")
+                    .HasColumnType("time")
                     .HasColumnName("trigger_time")
                     .HasComment("本地执行时间");
 
                 b.Property<int?>("TriggerWeekdayMask")
-                    .HasColumnType("INTEGER")
+                    .HasColumnType("int")
                     .HasColumnName("trigger_weekday_mask")
                     .HasComment("执行星期掩码");
 
-                b.Property<string>("UpdatedAt")
-                    .IsRequired()
-                    .HasColumnType("TEXT")
+                b.Property<DateTimeOffset>("UpdatedAt")
+                    .HasColumnType("datetimeoffset")
                     .HasColumnName("updated_at")
                     .HasComment("更新时间");
 
@@ -419,36 +404,35 @@ partial class _20261220140840_InitialWorkspace
         modelBuilder.Entity("PeonyAI.Persistence.EntityFrameworkCore.ScheduleRunEntity", b =>
             {
                 b.Property<string>("Id")
-                    .HasColumnType("TEXT")
+                    .HasColumnType("nvarchar(450)")
                     .HasColumnName("id")
                     .HasComment("执行记录标识");
 
-                b.Property<string>("ExecutedAt")
-                    .IsRequired()
-                    .HasColumnType("TEXT")
+                b.Property<DateTimeOffset>("ExecutedAt")
+                    .HasColumnType("datetimeoffset")
                     .HasColumnName("executed_at")
                     .HasComment("执行时间");
 
                 b.Property<string>("ScheduleId")
                     .IsRequired()
-                    .HasColumnType("TEXT")
+                    .HasColumnType("nvarchar(450)")
                     .HasColumnName("schedule_id")
                     .HasComment("计划标识");
 
                 b.Property<string>("Status")
                     .IsRequired()
-                    .HasColumnType("TEXT")
+                    .HasColumnType("nvarchar(max)")
                     .HasColumnName("status")
                     .HasComment("执行状态");
 
                 b.Property<string>("Summary")
                     .IsRequired()
-                    .HasColumnType("TEXT")
+                    .HasColumnType("nvarchar(max)")
                     .HasColumnName("summary")
                     .HasComment("结果摘要");
 
-                b.Property<string>("TaskId")
-                    .HasColumnType("TEXT")
+                b.Property<Guid?>("TaskId")
+                    .HasColumnType("uniqueidentifier")
                     .HasColumnName("task_id")
                     .HasComment("关联任务标识");
 
@@ -467,29 +451,28 @@ partial class _20261220140840_InitialWorkspace
         modelBuilder.Entity("PeonyAI.Persistence.EntityFrameworkCore.SkillPathEntity", b =>
             {
                 b.Property<string>("Id")
-                    .HasColumnType("TEXT")
+                    .HasColumnType("nvarchar(450)")
                     .HasColumnName("id")
                     .HasComment("目录记录标识");
 
                 b.Property<bool>("BuiltIn")
-                    .HasColumnType("INTEGER")
+                    .HasColumnType("bit")
                     .HasColumnName("built_in")
                     .HasComment("是否为默认目录");
 
-                b.Property<string>("CreatedAt")
-                    .IsRequired()
-                    .HasColumnType("TEXT")
+                b.Property<DateTimeOffset>("CreatedAt")
+                    .HasColumnType("datetimeoffset")
                     .HasColumnName("created_at")
                     .HasComment("创建时间");
 
                 b.Property<bool>("Enabled")
-                    .HasColumnType("INTEGER")
+                    .HasColumnType("bit")
                     .HasColumnName("enabled")
                     .HasComment("是否启用扫描");
 
                 b.Property<string>("Path")
                     .IsRequired()
-                    .HasColumnType("TEXT")
+                    .HasColumnType("nvarchar(450)")
                     .HasColumnName("path")
                     .HasComment("目录路径");
 
@@ -508,55 +491,57 @@ partial class _20261220140840_InitialWorkspace
 
         modelBuilder.Entity("PeonyAI.Persistence.EntityFrameworkCore.TaskEntity", b =>
             {
-                b.Property<string>("Id")
-                    .HasColumnType("TEXT")
+                b.Property<Guid>("Id")
+                    .HasColumnType("uniqueidentifier")
                     .HasColumnName("id")
                     .HasComment("任务标识");
 
                 b.Property<string>("AgentId")
                     .IsRequired()
-                    .HasColumnType("TEXT")
+                    .HasColumnType("nvarchar(max)")
                     .HasColumnName("agent_id")
                     .HasComment("智能体标识");
 
-                b.Property<string>("CreatedAt")
-                    .IsRequired()
-                    .HasColumnType("TEXT")
+                b.Property<DateTimeOffset>("CreatedAt")
+                    .HasColumnType("datetimeoffset")
                     .HasColumnName("created_at")
                     .HasComment("创建时间");
 
                 b.Property<string>("ExecutionMode")
                     .IsRequired()
-                    .HasColumnType("TEXT")
+                    .HasColumnType("nvarchar(max)")
                     .HasColumnName("execution_mode")
                     .HasComment("协作模式");
 
                 b.Property<string>("ExternalSessionId")
-                    .HasColumnType("TEXT")
+                    .HasColumnType("nvarchar(max)")
                     .HasColumnName("external_session_id")
                     .HasComment("外部运行时会话标识");
 
-                b.Property<string>("FolderId")
-                    .IsRequired()
-                    .HasColumnType("TEXT")
+                b.Property<Guid?>("FolderId")
+                    .HasColumnType("uniqueidentifier")
                     .HasColumnName("folder_id")
                     .HasComment("文件夹标识");
 
+                b.Property<long?>("PinOrder")
+                    .HasColumnType("bigint")
+                    .HasColumnName("pin_order")
+                    .HasComment("置顶顺序");
+
                 b.Property<string>("Status")
                     .IsRequired()
-                    .HasColumnType("TEXT")
+                    .HasColumnType("nvarchar(max)")
                     .HasColumnName("status")
                     .HasComment("任务状态");
 
                 b.Property<string>("Title")
                     .IsRequired()
-                    .HasColumnType("TEXT")
+                    .HasColumnType("nvarchar(max)")
                     .HasColumnName("title")
                     .HasComment("任务标题");
 
-                b.Property<string>("UpdatedAt")
-                    .IsRequired()
-                    .HasColumnType("TEXT")
+                b.Property<DateTimeOffset>("UpdatedAt")
+                    .HasColumnType("datetimeoffset")
                     .HasColumnName("updated_at")
                     .HasComment("更新时间");
 
@@ -574,33 +559,33 @@ partial class _20261220140840_InitialWorkspace
 
         modelBuilder.Entity("PeonyAI.Persistence.EntityFrameworkCore.TaskEventEntity", b =>
             {
-                b.Property<long>("Seq")
+                var seq = b.Property<long>("Seq")
                     .ValueGeneratedOnAdd()
-                    .HasColumnType("INTEGER")
+                    .HasColumnType("bigint")
                     .HasColumnName("seq")
                     .HasComment("事件序号");
 
-                b.Property<string>("CreatedAt")
-                    .IsRequired()
-                    .HasColumnType("TEXT")
+                SqlServerPropertyBuilderExtensions.UseIdentityColumn(seq);
+
+                b.Property<DateTimeOffset>("CreatedAt")
+                    .HasColumnType("datetimeoffset")
                     .HasColumnName("created_at")
                     .HasComment("记录时间");
 
                 b.Property<string>("EventType")
                     .IsRequired()
-                    .HasColumnType("TEXT")
+                    .HasColumnType("nvarchar(max)")
                     .HasColumnName("event_type")
                     .HasComment("事件类型");
 
                 b.Property<string>("Payload")
                     .IsRequired()
-                    .HasColumnType("TEXT")
+                    .HasColumnType("json")
                     .HasColumnName("payload")
                     .HasComment("事件载荷");
 
-                b.Property<string>("TaskId")
-                    .IsRequired()
-                    .HasColumnType("TEXT")
+                b.Property<Guid>("TaskId")
+                    .HasColumnType("uniqueidentifier")
                     .HasColumnName("task_id")
                     .HasComment("任务标识");
 
@@ -619,53 +604,52 @@ partial class _20261220140840_InitialWorkspace
         modelBuilder.Entity("PeonyAI.Persistence.EntityFrameworkCore.UserDefinedAgentEntity", b =>
             {
                 b.Property<string>("Id")
-                    .HasColumnType("TEXT")
+                    .HasColumnType("nvarchar(450)")
                     .HasColumnName("id")
                     .HasComment("智能体标识");
 
                 b.Property<string>("AccentColor")
                     .IsRequired()
-                    .HasColumnType("TEXT")
+                    .HasColumnType("nvarchar(max)")
                     .HasColumnName("accent_color")
                     .HasComment("标识配色");
 
                 b.Property<string>("Description")
                     .IsRequired()
-                    .HasColumnType("TEXT")
+                    .HasColumnType("nvarchar(max)")
                     .HasColumnName("description")
                     .HasComment("简介");
 
                 b.Property<string>("Instructions")
                     .IsRequired()
-                    .HasColumnType("TEXT")
+                    .HasColumnType("nvarchar(max)")
                     .HasColumnName("instructions")
                     .HasComment("工作说明");
 
                 b.Property<string>("ModelId")
-                    .HasColumnType("TEXT")
+                    .HasColumnType("nvarchar(max)")
                     .HasColumnName("model_id")
                     .HasComment("模型名称");
 
                 b.Property<string>("ModelProviderId")
-                    .HasColumnType("TEXT")
+                    .HasColumnType("nvarchar(max)")
                     .HasColumnName("model_provider_id")
                     .HasComment("模型提供方标识");
 
                 b.Property<string>("Name")
                     .IsRequired()
-                    .HasColumnType("TEXT")
+                    .HasColumnType("nvarchar(max)")
                     .HasColumnName("name")
                     .HasComment("展示名称");
 
                 b.Property<string>("SkillIds")
                     .IsRequired()
-                    .HasColumnType("TEXT")
+                    .HasColumnType("json")
                     .HasColumnName("skill_ids")
                     .HasComment("启用的技能标识");
 
-                b.Property<string>("UpdatedAt")
-                    .IsRequired()
-                    .HasColumnType("TEXT")
+                b.Property<DateTimeOffset>("UpdatedAt")
+                    .HasColumnType("datetimeoffset")
                     .HasColumnName("updated_at")
                     .HasComment("更新时间");
 
@@ -681,42 +665,41 @@ partial class _20261220140840_InitialWorkspace
         modelBuilder.Entity("PeonyAI.Persistence.EntityFrameworkCore.UserProfileEntity", b =>
             {
                 b.Property<string>("Id")
-                    .HasColumnType("TEXT")
+                    .HasColumnType("nvarchar(450)")
                     .HasColumnName("id")
                     .HasComment("资料标识");
 
                 b.Property<string>("Bio")
                     .IsRequired()
-                    .HasColumnType("TEXT")
+                    .HasColumnType("nvarchar(max)")
                     .HasColumnName("bio")
                     .HasComment("背景说明");
 
                 b.Property<bool>("IsActive")
-                    .HasColumnType("INTEGER")
+                    .HasColumnType("bit")
                     .HasColumnName("is_active")
                     .HasComment("是否为当前身份");
 
                 b.Property<string>("Name")
                     .IsRequired()
-                    .HasColumnType("TEXT")
+                    .HasColumnType("nvarchar(max)")
                     .HasColumnName("name")
                     .HasComment("用户称呼");
 
                 b.Property<string>("Role")
                     .IsRequired()
-                    .HasColumnType("TEXT")
+                    .HasColumnType("nvarchar(max)")
                     .HasColumnName("role")
                     .HasComment("用户身份");
 
                 b.Property<string>("Tone")
                     .IsRequired()
-                    .HasColumnType("TEXT")
+                    .HasColumnType("nvarchar(max)")
                     .HasColumnName("tone")
                     .HasComment("沟通风格");
 
-                b.Property<string>("UpdatedAt")
-                    .IsRequired()
-                    .HasColumnType("TEXT")
+                b.Property<DateTimeOffset>("UpdatedAt")
+                    .HasColumnType("datetimeoffset")
                     .HasColumnName("updated_at")
                     .HasComment("更新时间");
 
@@ -765,7 +748,6 @@ partial class _20261220140840_InitialWorkspace
                     .WithMany()
                     .HasForeignKey("FolderId")
                     .OnDelete(DeleteBehavior.Cascade)
-                    .IsRequired()
                     .HasConstraintName("fk_tasks_folders_folder_id");
             });
 

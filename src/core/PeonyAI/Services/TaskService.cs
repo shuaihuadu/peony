@@ -153,9 +153,29 @@ public sealed class TaskService(ITaskRepository tasks, IFolderRepository folders
     /// <param name="cancellationToken">取消令牌。</param>
     /// <returns>已创建的任务，不代表执行成功；找不到目录记录时返回缺失信息，不创建任务。</returns>
     /// <remarks>先保存任务，再准备执行。准备失败时，已保存的任务不会撤销。</remarks>
+    public Task<OperationResult<TaskRecord>> CreateAsync(
+        Guid? folderId, string prompt, string? agentId, AgentExecutionMode executionMode,
+        string? modelProviderId, string? modelId, IReadOnlyList<string>? contextFiles, CancellationToken cancellationToken = default) =>
+        this.CreateAsync(folderId, prompt, agentId, executionMode, modelProviderId, modelId, contextFiles, null, cancellationToken);
+
+    /// <summary>
+    /// 创建任务并在后台启动执行，可选指定本轮推理深度。
+    /// </summary>
+    /// <param name="folderId">目录标识；为空时创建纯文本对话。</param>
+    /// <param name="prompt">任务需求。</param>
+    /// <param name="agentId">智能体标识；为空或仅含空白时使用 Peony Agent。</param>
+    /// <param name="executionMode">协作模式。</param>
+    /// <param name="modelProviderId">模型提供方标识；为 <see langword="null"/> 时使用智能体的默认设置。</param>
+    /// <param name="modelId">模型标识；为 <see langword="null"/> 时使用智能体的默认设置。</param>
+    /// <param name="contextFiles">附加给智能体的上下文文件；为 <see langword="null"/> 时不附加文件。</param>
+    /// <param name="reasoningEffort">可选的推理深度；为空时使用模型或运行时的默认设置。</param>
+    /// <param name="cancellationToken">取消令牌。</param>
+    /// <returns>已创建的任务，不代表执行成功；找不到目录记录时返回缺失信息，不创建任务。</returns>
+    /// <remarks>先保存任务，再准备执行。准备失败时，已保存的任务不会撤销。</remarks>
     public async Task<OperationResult<TaskRecord>> CreateAsync(
         Guid? folderId, string prompt, string? agentId, AgentExecutionMode executionMode,
-        string? modelProviderId, string? modelId, IReadOnlyList<string>? contextFiles, CancellationToken cancellationToken = default)
+        string? modelProviderId, string? modelId, IReadOnlyList<string>? contextFiles,
+        AgentReasoningEffort? reasoningEffort, CancellationToken cancellationToken = default)
     {
         FolderInfo? folder = folderId is Guid requestedFolderId
             ? await folders.GetFolderAsync(requestedFolderId, cancellationToken).ConfigureAwait(false)
@@ -178,7 +198,7 @@ public sealed class TaskService(ITaskRepository tasks, IFolderRepository folders
             }
 
             TaskRecord chat = await tasks.CreateTaskAsync(null, title.Trim(), selectedAgentId, executionMode, "running", cancellationToken).ConfigureAwait(false);
-            coordinator.StartTextChat(chat.Id, selectedAgentId, prompt, textChat, modelProviderId ?? providerId, modelId ?? defaultTextModelId);
+            coordinator.StartTextChat(chat.Id, selectedAgentId, prompt, textChat, modelProviderId ?? providerId, modelId ?? defaultTextModelId, reasoningEffort);
             return new(chat);
         }
 
@@ -195,6 +215,7 @@ public sealed class TaskService(ITaskRepository tasks, IFolderRepository folders
             profileContext, null, contextFiles)
         {
             CanApproveMcpCalls = true,
+            ReasoningEffort = reasoningEffort,
         };
         coordinator.StartWorkspaceConversation(runRequest, adapter, selectedAgentId, folder.Id);
         return new(task);
@@ -209,7 +230,7 @@ public sealed class TaskService(ITaskRepository tasks, IFolderRepository folders
     /// <param name="cancellationToken">取消令牌。</param>
     /// <returns>继续执行后的任务信息，或任务不存在等失败原因。</returns>
     public Task<OperationResult<TaskRecord>> SendMessageAsync(Guid id, string prompt, IReadOnlyList<string>? contextFiles, CancellationToken cancellationToken = default) =>
-        this.SendMessageAsync(id, prompt, contextFiles, false, null, cancellationToken);
+        this.SendMessageAsync(id, prompt, contextFiles, false, null, null, null, null, cancellationToken);
 
     /// <summary>
     /// 仅在目录仍与发送方选择一致时，继续任务会话。
@@ -221,8 +242,26 @@ public sealed class TaskService(ITaskRepository tasks, IFolderRepository folders
     /// <param name="expectedFolderId">发送方的目录选择；为空时表示不使用目录。</param>
     /// <param name="cancellationToken">取消令牌。</param>
     /// <returns>任务或目录冲突、缺失等错误。</returns>
+    public Task<OperationResult<TaskRecord>> SendMessageAsync(Guid id, string prompt, IReadOnlyList<string>? contextFiles,
+        bool checkWorkspace, Guid? expectedFolderId, CancellationToken cancellationToken = default) =>
+        this.SendMessageAsync(id, prompt, contextFiles, checkWorkspace, expectedFolderId, null, null, null, cancellationToken);
+
+    /// <summary>
+    /// 仅在目录仍与发送方选择一致时，按指定模型继续任务会话。
+    /// </summary>
+    /// <param name="id">任务编号。</param>
+    /// <param name="prompt">用户输入的新消息。</param>
+    /// <param name="contextFiles">附加给智能体的文件列表。</param>
+    /// <param name="checkWorkspace">是否核对发送方期望的工作文件夹。</param>
+    /// <param name="expectedFolderId">发送方期望的文件夹编号；为空表示不使用文件夹。</param>
+    /// <param name="modelProviderId">本次对话选用的模型提供方编号；为空时回退使用智能体默认设置。</param>
+    /// <param name="modelId">本次对话选用的模型名称；为空时回退使用默认模型。</param>
+    /// <param name="reasoningEffort">可选的推理深度；为空时使用模型或运行时的默认设置。</param>
+    /// <param name="cancellationToken">取消令牌。</param>
+    /// <returns>继续执行后的任务信息，或目录冲突、任务缺失等错误。</returns>
     public async Task<OperationResult<TaskRecord>> SendMessageAsync(Guid id, string prompt, IReadOnlyList<string>? contextFiles,
-        bool checkWorkspace, Guid? expectedFolderId, CancellationToken cancellationToken = default)
+        bool checkWorkspace, Guid? expectedFolderId, string? modelProviderId, string? modelId,
+        AgentReasoningEffort? reasoningEffort = null, CancellationToken cancellationToken = default)
     {
         using TaskExecutionCoordinator.TaskMutation mutation = await coordinator.EnterMutationAsync(id, cancellationToken).ConfigureAwait(false);
         TaskRecord? task = await this.GetAsync(id, cancellationToken).ConfigureAwait(false);
@@ -246,7 +285,7 @@ public sealed class TaskService(ITaskRepository tasks, IFolderRepository folders
                 return new(null, PeonyErrors.TaskWorkspaceRequired);
             }
 
-            return coordinator.StartTextChat(id, task.AgentId, prompt, textChat, providerId, textModelId)
+            return coordinator.StartTextChat(id, task.AgentId, prompt, textChat, modelProviderId ?? providerId, modelId ?? textModelId, reasoningEffort)
                 ? new(task)
                 : new(null, PeonyErrors.TaskReplyUnavailable);
         }
@@ -259,10 +298,11 @@ public sealed class TaskService(ITaskRepository tasks, IFolderRepository folders
 
         (IAgentAdapter? adapter, string? defaultProviderId, string? defaultModelId) = await agentResolver.ResolveAsync(task.AgentId, cancellationToken).ConfigureAwait(false);
         AgentRunRequest runRequest = new(task.Id, folder.Path, prompt, task.ExecutionMode,
-            ModelProviderId: defaultProviderId, ModelId: defaultModelId,
+            ModelProviderId: modelProviderId ?? defaultProviderId, ModelId: modelId ?? defaultModelId,
             ContextFiles: contextFiles)
         {
             CanApproveMcpCalls = true,
+            ReasoningEffort = reasoningEffort,
         };
         return coordinator.StartWorkspaceConversation(runRequest, adapter, task.AgentId, folder.Id, task.FolderId)
             ? new(task with { HasWorkspaceHistory = true })

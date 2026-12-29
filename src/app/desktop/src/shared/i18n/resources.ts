@@ -79,6 +79,16 @@ export interface UiDictionary {
         taskActionFailed: string;
         addFolder: string;
         attachFile: string;
+        defaultModel: string;
+        manageModels: string;
+        reasoningLabel: string;
+        reasoningDefault: string;
+        reasoningNone: string;
+        reasoningLow: string;
+        reasoningMedium: string;
+        reasoningHigh: string;
+        reasoningExtraHigh: string;
+        reasoningMax: string;
         drawerLabel: string;
         tabArtifacts: string;
         tabChanges: string;
@@ -214,6 +224,7 @@ export interface UiDictionary {
         azureCli: string;
         defaultAzureCredential: string;
         clientSecretAuth: string;
+        presets: string;
         empty: string;
         required: string;
         secretRequired: string;
@@ -313,6 +324,16 @@ export const resources: Record<AppLocale, UiDictionary> = {
             drawerLabel: "成果与文件",
             tabArtifacts: "成果预览",
             tabChanges: "文件改动",
+            defaultModel: "默认模型",
+            manageModels: "管理 AI 模型",
+            reasoningLabel: "推理",
+            reasoningDefault: "默认",
+            reasoningNone: "关闭",
+            reasoningLow: "低",
+            reasoningMedium: "中",
+            reasoningHigh: "高",
+            reasoningExtraHigh: "极高",
+            reasoningMax: "Max",
             placeholder: "告诉 Peony 你想完成什么……",
             welcomePrefix: "你好，",
             welcomeSuffix: "今天想完成什么？",
@@ -386,7 +407,7 @@ export const resources: Record<AppLocale, UiDictionary> = {
             navActive: "运行中",
             navPaused: "已暂停",
             navHistory: "执行记录",
-            addSchedule: "+ 添加定时任务",
+            addSchedule: "添加定时任务",
             editSchedule: "编辑",
             createTitle: "新建定时任务",
             editTitle: "编辑定时任务",
@@ -430,19 +451,19 @@ export const resources: Record<AppLocale, UiDictionary> = {
             title: "设置",
             navProfile: "个人设置",
             navAgents: "智能体",
-            navModels: "模型与密钥",
+            navModels: "AI模型",
             navSafety: "文件安全",
             defaultWorkspaceUnset: "尚未设置默认工作区",
             agentSaved: "已保存智能体",
         },
         models: {
-            add: "添加模型提供方",
-            edit: "编辑模型提供方",
+            add: "添加AI模型",
+            edit: "编辑AI模型",
             name: "名称",
             protocol: "API 格式",
-            serviceType: "服务类型",
+            serviceType: "服务供应商",
             noAuthentication: "无需认证",
-            compatible: "自定义服务",
+            compatible: "自定义",
             model: "默认模型名称",
             deployment: "部署名称",
             endpoint: "资源端点",
@@ -457,6 +478,7 @@ export const resources: Record<AppLocale, UiDictionary> = {
             azureCli: "Azure CLI",
             defaultAzureCredential: "Azure 默认凭据",
             clientSecretAuth: "Entra ID（客户端密钥）",
+            presets: "快捷预设",
             empty: "尚未配置模型提供方",
             required: "请填写名称与模型或部署名称",
             secretRequired: "请填写当前认证方式所需的密钥",
@@ -555,12 +577,22 @@ export const resources: Record<AppLocale, UiDictionary> = {
             pinTask: "Pin",
             unpinTask: "Unpin",
             deleteTask: "Delete conversation",
+            reasoningLabel: "Effort",
+            reasoningDefault: "Default",
+            reasoningNone: "Off",
+            reasoningLow: "Low",
+            reasoningMedium: "Medium",
+            reasoningHigh: "High",
+            reasoningExtraHigh: "Extra High",
+            reasoningMax: "Max",
             deleteTaskDescription: "This cannot be undone. You will no longer be able to preview results or restore changes from this conversation. Files in your working folder will not be deleted.",
             deleteTaskBusy: "Stop the conversation before deleting it.",
             taskActionFailed: "The change was not saved. Try again.",
             addFolder: "Add local folder",
             attachFile: "Attach",
             drawerLabel: "Results & Files",
+            defaultModel: "Default model",
+            manageModels: "Manage AI models",
             tabArtifacts: "Results",
             tabChanges: "Changes",
             previewArtifact: "Preview",
@@ -637,7 +669,7 @@ export const resources: Record<AppLocale, UiDictionary> = {
             navActive: "Running",
             navPaused: "Paused",
             navHistory: "Run History",
-            addSchedule: "+ Add schedule",
+            addSchedule: "Add schedule",
             editSchedule: "Edit",
             createTitle: "New schedule",
             editTitle: "Edit schedule",
@@ -681,19 +713,19 @@ export const resources: Record<AppLocale, UiDictionary> = {
             title: "Settings",
             navProfile: "Personal Settings",
             navAgents: "Agents",
-            navModels: "Models & Keys",
+            navModels: "AI Models",
             navSafety: "File Safety",
             defaultWorkspaceUnset: "No default workspace set",
             agentSaved: "Agent saved",
         },
         models: {
-            add: "Add model provider",
-            edit: "Edit model provider",
+            add: "Add AI model",
+            edit: "Edit AI model",
             name: "Name",
             protocol: "API format",
-            serviceType: "Service type",
+            serviceType: "Service provider",
             noAuthentication: "No authentication",
-            compatible: "Custom service",
+            compatible: "Custom",
             model: "Default model name",
             deployment: "Deployment name",
             endpoint: "Resource endpoint",
@@ -708,6 +740,7 @@ export const resources: Record<AppLocale, UiDictionary> = {
             azureCli: "Azure CLI",
             defaultAzureCredential: "Azure default credential",
             clientSecretAuth: "Entra ID (client secret)",
+            presets: "Quick presets",
             empty: "No model providers configured",
             required: "Enter a name and a model or deployment name",
             secretRequired:

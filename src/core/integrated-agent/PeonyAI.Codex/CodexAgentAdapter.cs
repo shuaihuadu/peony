@@ -177,13 +177,23 @@ public sealed class CodexAgentAdapter(
                     return;
                 }
 
-                JsonRpcMessage turnStartResponse = await rpcClient.SendRequestAsync(
-                    "turn/start",
-                    new
+                string? codexEffort = MapReasoningEffort(request.ReasoningEffort);
+                object turnStartParams = codexEffort is null
+                    ? new
                     {
                         threadId,
                         input = new object[] { new { type = "text", text = request.Prompt } },
-                    },
+                    }
+                    : new
+                    {
+                        threadId,
+                        effort = codexEffort,
+                        input = new object[] { new { type = "text", text = request.Prompt } },
+                    };
+
+                JsonRpcMessage turnStartResponse = await rpcClient.SendRequestAsync(
+                    "turn/start",
+                    turnStartParams,
                     cancellationToken).ConfigureAwait(false);
 
                 if (turnStartResponse.Error is { ValueKind: JsonValueKind.Object } errorObj)
@@ -227,6 +237,17 @@ public sealed class CodexAgentAdapter(
             writer.TryComplete();
         }
     }
+
+    private static string? MapReasoningEffort(AgentReasoningEffort? effort) =>
+        effort switch
+        {
+            AgentReasoningEffort.None => "none",
+            AgentReasoningEffort.Low => "low",
+            AgentReasoningEffort.Medium => "medium",
+            AgentReasoningEffort.High => "high",
+            AgentReasoningEffort.ExtraHigh => "xhigh",
+            _ => null,
+        };
 
     /// <summary>
     /// 解析 <c>codex app-server</c> 的单行 JSON-RPC 2.0 消息，提取统一事件、线程标识与服务端审批请求。

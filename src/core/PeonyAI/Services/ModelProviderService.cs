@@ -29,6 +29,12 @@ public sealed class ModelProviderService(
     {
     }
 
+    /// <summary>
+    /// 获取模型配置页使用的厂商快捷预设与平台端点元数据目录。
+    /// </summary>
+    /// <returns>包含预设与各平台支持组合的目录。</returns>
+    public ModelProviderCatalog GetCatalog() => ModelProviderCatalogProvider.GetCatalog();
+
     /// <inheritdoc cref="IModelProviderRepository.ListModelProvidersAsync" />
     public Task<IReadOnlyList<ModelProviderConfig>> ListAsync(CancellationToken cancellationToken = default) =>
         store.ListModelProvidersAsync(cancellationToken);
@@ -124,6 +130,21 @@ public sealed class ModelProviderService(
         factory.InvalidateProvider(id);
         bool hasSecret = secrets.HasSecret(id);
         logger.LogInformation("Model provider {ProviderId} runtime credential was {Action}.", id, hasSecret ? "updated" : "cleared");
+        return hasSecret;
+    }
+
+    /// <summary>
+    /// 更新模型提供方的多键内存凭据包，并清理旧的连接缓存。
+    /// </summary>
+    /// <param name="id">模型提供方编号。</param>
+    /// <param name="secretValues">命名密钥键值对；为空时清除当前凭据。</param>
+    /// <returns>操作完成后该提供方是否已有可用凭据。</returns>
+    public bool SetSecrets(string id, IReadOnlyDictionary<string, string>? secretValues)
+    {
+        secrets.SetSecrets(id, secretValues);
+        factory.InvalidateProvider(id);
+        bool hasSecret = secrets.HasSecret(id);
+        logger.LogInformation("Model provider {ProviderId} runtime credential bundle was {Action}.", id, hasSecret ? "updated" : "cleared");
         return hasSecret;
     }
 

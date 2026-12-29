@@ -23,6 +23,7 @@ public sealed class SqlServerWorkspaceContext(DbContextOptions<SqlServerWorkspac
         modelBuilder.Entity<ScheduleEntity>().ToTable("schedules");
         modelBuilder.Entity<ScheduleRunEntity>().ToTable("schedule_runs");
         modelBuilder.Entity<AppSettingEntity>().ToTable("app_settings");
+        modelBuilder.Entity<ModelProviderEntity>().Property(row => row.Options).HasColumnType("json");
         modelBuilder.Entity<UserDefinedAgentEntity>().Property(row => row.SkillIds).HasColumnType("json");
         modelBuilder.Entity<TaskEventEntity>().Property(row => row.Payload).HasColumnType("json");
         // 包装原始 JSON 文本，使标量符合原生 json 的对象或数组要求，并保留文本格式。

@@ -38,19 +38,15 @@ internal sealed class ModelProviderEntity
     [Comment("更新时间")]
     public DateTimeOffset UpdatedAt { get; set; }
 
-    /// <summary>获取或设置连接模型提供方时使用的认证方式。</summary>
+    /// <summary>
+    /// 获取或设置连接模型提供方时使用的认证方式。
+    /// </summary>
     [Comment("认证方式")]
     public ModelAuthenticationMethod AuthenticationMethod { get; set; }
 
-    /// <summary>获取或设置用于认证的 Entra ID 租户标识；未指定时为 <see langword="null"/>。</summary>
-    [Comment("Entra ID 租户标识")]
-    public string? TenantId { get; set; }
-
-    /// <summary>获取或设置用于 Azure CLI 认证的订阅标识；未指定时为 <see langword="null"/>。</summary>
-    [Comment("Azure CLI 订阅标识")]
-    public string? SubscriptionId { get; set; }
-
-    /// <summary>获取或设置用于认证的 Entra ID 应用标识；未指定时为 <see langword="null"/>。</summary>
-    [Comment("Entra ID 应用标识")]
-    public string? ClientId { get; set; }
+    /// <summary>
+    /// 获取或设置平台与认证方式专属的非敏感扩展参数（JSON 对象文本，不含任何密钥）；未配置时为 <see langword="null"/>。
+    /// </summary>
+    [Comment("平台与认证扩展配置（JSON，不含密钥）")]
+    public string? Options { get; set; }
 }

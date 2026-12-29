@@ -34,4 +34,9 @@ public sealed record AgentRunRequest(
     /// 获取一个值，指示外部运行时的审批是否不得保存为持久授权。
     /// </summary>
     public bool RequiresSingleUseApprovals { get; init; }
+
+    /// <summary>
+    /// 获取可选的推理深度；为空时使用模型或运行时的默认设置。
+    /// </summary>
+    public AgentReasoningEffort? ReasoningEffort { get; init; }
 }

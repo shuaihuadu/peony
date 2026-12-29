@@ -24,7 +24,7 @@ internal sealed class ModelProviderRepository(IPeonyAIDbContextFactory dbContext
         {
             Id = config.Id, Name = config.Name, ApiFormat = config.ApiFormat, BaseUrl = config.BaseUrl, DefaultModel = config.DefaultModel,
             Enabled = config.Enabled, UpdatedAt = DateTimeOffset.UtcNow, AuthenticationMethod = config.AuthenticationMethod, EndpointType = config.EndpointType,
-            TenantId = config.TenantId, SubscriptionId = config.SubscriptionId, ClientId = config.ClientId,
+            Options = SerializeOptions(config.Options),
         };
         if (existing is null)
         {
@@ -49,7 +49,21 @@ internal sealed class ModelProviderRepository(IPeonyAIDbContextFactory dbContext
     private static ModelProviderConfig ToModel(ModelProviderEntity entity) =>
         new(entity.Id, entity.Name, entity.ApiFormat, entity.BaseUrl, entity.DefaultModel, entity.Enabled, entity.UpdatedAt)
         {
-            EndpointType = entity.EndpointType, AuthenticationMethod = entity.AuthenticationMethod, TenantId = entity.TenantId,
-            SubscriptionId = entity.SubscriptionId, ClientId = entity.ClientId,
+            EndpointType = entity.EndpointType,
+            AuthenticationMethod = entity.AuthenticationMethod,
+            Options = DeserializeOptions(entity.Options),
         };
+
+    private static string? SerializeOptions(IReadOnlyDictionary<string, string>? options) =>
+        options is null || options.Count == 0 ? null : JsonSerializer.Serialize(options);
+
+    private static Dictionary<string, string>? DeserializeOptions(string? options)
+    {
+        if (string.IsNullOrWhiteSpace(options))
+        {
+            return null;
+        }
+
+        return JsonSerializer.Deserialize<Dictionary<string, string>>(options);
+    }
 }

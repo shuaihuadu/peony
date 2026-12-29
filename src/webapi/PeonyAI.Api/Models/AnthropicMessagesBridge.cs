@@ -165,6 +165,11 @@ public sealed class AnthropicMessagesBridge(
             options.TopP = topP;
         }
 
+        if (TryTranslateReasoning(root) is { } reasoningOptions)
+        {
+            options.Reasoning = reasoningOptions;
+        }
+
         if (root.TryGetProperty("stop_sequences", out JsonElement stopProp) && stopProp.ValueKind == JsonValueKind.Array)
         {
             List<string> stops = [];
@@ -210,6 +215,39 @@ public sealed class AnthropicMessagesBridge(
         }
 
         return new TranslatedRequest(messages, options, requestedModel, stream);
+    }
+
+    private static ReasoningOptions? TryTranslateReasoning(JsonElement root)
+    {
+        if (root.TryGetProperty("output_config", out JsonElement outputConfig)
+            && outputConfig.ValueKind == JsonValueKind.Object
+            && outputConfig.TryGetProperty("effort", out JsonElement effortProp)
+            && effortProp.ValueKind == JsonValueKind.String)
+        {
+            ReasoningEffort? mapped = effortProp.GetString()?.Trim().ToLowerInvariant() switch
+            {
+                "none" or "off" => ReasoningEffort.None,
+                "low" => ReasoningEffort.Low,
+                "medium" => ReasoningEffort.Medium,
+                "high" => ReasoningEffort.High,
+                "max" or "xhigh" => ReasoningEffort.ExtraHigh,
+                _ => null,
+            };
+            if (mapped is not null)
+            {
+                return new ReasoningOptions { Effort = mapped };
+            }
+        }
+
+        if (root.TryGetProperty("thinking", out JsonElement thinkingProp)
+            && thinkingProp.ValueKind == JsonValueKind.Object
+            && thinkingProp.TryGetProperty("type", out JsonElement typeProp)
+            && string.Equals(typeProp.GetString(), "disabled", StringComparison.OrdinalIgnoreCase))
+        {
+            return new ReasoningOptions { Effort = ReasoningEffort.None };
+        }
+
+        return null;
     }
 
     private static async Task WriteNonStreamingResponseAsync(

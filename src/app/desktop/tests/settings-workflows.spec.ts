@@ -242,7 +242,7 @@ test("editing a schedule keeps its identity and execution history", async () => 
         await page.getByRole("button", { name: "立即运行" }).click();
         await expect.poll(() => runs.length).toBe(1);
 
-        await page.getByRole("button", { name: "+ 添加定时任务", exact: true }).click();
+        await page.getByRole("button", { name: "添加定时任务", exact: true }).click();
         await expect(name).toHaveValue("");
         await name.fill("Another schedule");
         await page.locator(".form-textarea").fill("Run a new task");
@@ -358,7 +358,7 @@ test("editing a schedule keeps its identity and execution history", async () => 
 
         await test.step("switch between Chinese and English at the narrow window size", async () => {
             await application!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1080, 720));
-            await page.getByRole("button", { name: "+ 添加定时任务", exact: true }).click();
+            await page.getByRole("button", { name: "添加定时任务", exact: true }).click();
             await page.getByRole("button", { name: "切换为英语" }).click();
             await expect(page.locator("html")).toHaveAttribute("lang", "en-US");
             await expect(page.getByText(/Every 2 days/)).toBeVisible();
@@ -432,7 +432,7 @@ test("editing a schedule keeps its identity and execution history", async () => 
             await page.getByRole("button", { name: "MCP Servers", exact: true }).click();
             await page.getByRole("button", { name: "Test", exact: true }).click();
             await expect(page.getByRole("listitem").filter({ hasText: "read_document" })).toBeVisible();
-            await page.getByRole("button", { name: "+ Add MCP server" }).click();
+            await page.getByRole("button", { name: "Add MCP server" }).click();
             await expect(page.getByLabel("Server name")).toBeVisible();
             await page.getByLabel("Server name").fill("Sample MCP");
             await expect(page.getByLabel("Connection type")).toHaveValue("Stdio");
@@ -469,7 +469,7 @@ test("editing a schedule keeps its identity and execution history", async () => 
             await page.getByRole("button", { name: "File Safety", exact: true }).click();
             await expect(page.getByRole("heading", { name: "Back up files before changes" })).toBeVisible();
             expect(await pageFits()).toBe(true);
-            await page.getByRole("button", { name: "Models & Keys", exact: true }).click();
+            await page.getByRole("button", { name: "AI Models", exact: true }).click();
             await page.getByRole("button", { name: "Test", exact: true }).click();
             await expect(page.locator(".toast")).toHaveText("Connection failed: A required model setting or credential is missing.");
             await page.getByRole("button", { name: "Switch to Simplified Chinese" }).click();

@@ -7,7 +7,7 @@ using Npgsql.EntityFrameworkCore.PostgreSQL.Metadata;
 namespace PeonyAI.Persistence.EntityFrameworkCore.PostgreSql.Migrations;
 
 /// <inheritdoc />
-public partial class _20261220140904_InitialWorkspace : Migration
+public partial class _20261229112038_InitialWorkspace : Migration
 {
     /// <inheritdoc />
     protected override void Up(MigrationBuilder migrationBuilder)
@@ -91,9 +91,7 @@ public partial class _20261220140904_InitialWorkspace : Migration
                 enabled = table.Column<bool>(type: "boolean", nullable: false, comment: "是否启用"),
                 updated_at = table.Column<DateTimeOffset>(type: "timestamp with time zone", nullable: false, comment: "更新时间"),
                 authentication_method = table.Column<string>(type: "text", nullable: false, comment: "认证方式"),
-                tenant_id = table.Column<string>(type: "text", nullable: true, comment: "Entra ID 租户标识"),
-                subscription_id = table.Column<string>(type: "text", nullable: true, comment: "Azure CLI 订阅标识"),
-                client_id = table.Column<string>(type: "text", nullable: true, comment: "Entra ID 应用标识")
+                options = table.Column<string>(type: "jsonb", nullable: true, comment: "平台与认证扩展配置（JSON，不含密钥）")
             },
             constraints: table =>
             {
@@ -167,14 +165,15 @@ public partial class _20261220140904_InitialWorkspace : Migration
             columns: table => new
             {
                 id = table.Column<Guid>(type: "uuid", nullable: false, comment: "任务标识"),
-                folder_id = table.Column<Guid>(type: "uuid", nullable: false, comment: "文件夹标识"),
+                folder_id = table.Column<Guid>(type: "uuid", nullable: true, comment: "文件夹标识"),
                 title = table.Column<string>(type: "text", nullable: false, comment: "任务标题"),
                 agent_id = table.Column<string>(type: "text", nullable: false, comment: "智能体标识"),
                 execution_mode = table.Column<string>(type: "text", nullable: false, comment: "协作模式"),
                 status = table.Column<string>(type: "text", nullable: false, comment: "任务状态"),
                 external_session_id = table.Column<string>(type: "text", nullable: true, comment: "外部运行时会话标识"),
                 created_at = table.Column<DateTimeOffset>(type: "timestamp with time zone", nullable: false, comment: "创建时间"),
-                updated_at = table.Column<DateTimeOffset>(type: "timestamp with time zone", nullable: false, comment: "更新时间")
+                updated_at = table.Column<DateTimeOffset>(type: "timestamp with time zone", nullable: false, comment: "更新时间"),
+                pin_order = table.Column<long>(type: "bigint", nullable: true, comment: "置顶顺序")
             },
             constraints: table =>
             {

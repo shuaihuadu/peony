@@ -114,7 +114,12 @@ public sealed class PeonyAgentAdapter(
                     HarnessAgent mafAgent = new(chatClient, new HarnessAgentOptions
                     {
                         Name = agentName,
-                        ChatOptions = new ChatOptions { Instructions = instructions, Tools = tools },
+                        ChatOptions = new ChatOptions
+                        {
+                            Instructions = instructions,
+                            Tools = tools,
+                            Reasoning = CreateReasoningOptions(request.ReasoningEffort),
+                        },
                         DisableFileMemory = true,
                         DisableWebSearch = true,
                         DisableAgentModeProvider = true,
@@ -171,6 +176,7 @@ public sealed class PeonyAgentAdapter(
     /// <inheritdoc />
     public async IAsyncEnumerable<AgentRunEvent> RunTextAsync(
         string? providerId, string? requestedModel, IReadOnlyList<ChatMessage> conversation,
+        AgentReasoningEffort? reasoningEffort = null,
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
         IReadOnlyList<ModelProviderConfig> providers = await store.ListModelProvidersAsync(cancellationToken).ConfigureAwait(false);
@@ -190,7 +196,11 @@ public sealed class PeonyAgentAdapter(
         }
 
         using RunUsageChatClient client = new(providerClient, modelId);
-        ChatOptions options = new() { Instructions = this._instructions };
+        ChatOptions options = new()
+        {
+            Instructions = this._instructions,
+            Reasoning = CreateReasoningOptions(reasoningEffort),
+        };
         bool hasText = false;
         await foreach (ChatResponseUpdate update in client.GetStreamingResponseAsync(conversation, options, cancellationToken).ConfigureAwait(false))
         {
@@ -206,6 +216,17 @@ public sealed class PeonyAgentAdapter(
             ? client.Complete()
             : new RunFailedEvent("empty_response", "The model returned no text.");
     }
+
+    internal static ReasoningOptions? CreateReasoningOptions(AgentReasoningEffort? effort) =>
+        effort switch
+        {
+            AgentReasoningEffort.None => new ReasoningOptions { Effort = ReasoningEffort.None },
+            AgentReasoningEffort.Low => new ReasoningOptions { Effort = ReasoningEffort.Low },
+            AgentReasoningEffort.Medium => new ReasoningOptions { Effort = ReasoningEffort.Medium },
+            AgentReasoningEffort.High => new ReasoningOptions { Effort = ReasoningEffort.High },
+            AgentReasoningEffort.ExtraHigh => new ReasoningOptions { Effort = ReasoningEffort.ExtraHigh },
+            _ => null,
+        };
 
     private async Task<IReadOnlyList<SkillDescriptor>> LoadActiveSkillsAsync(
         CancellationToken cancellationToken)

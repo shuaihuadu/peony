@@ -73,12 +73,19 @@ public sealed class TaskExecutionCoordinator(
             adapter is null ? null : token => this.PrepareWorkspaceRunAsync(request, adapter, token), onTextDelta, cancellationToken);
     }
 
-    internal bool StartTextChat(Guid taskId, string agentId, string prompt, ITextChatAgentAdapter adapter, string? providerId, string? modelId)
+    internal bool StartTextChat(
+        Guid taskId,
+        string agentId,
+        string prompt,
+        ITextChatAgentAdapter adapter,
+        string? providerId,
+        string? modelId,
+        AgentReasoningEffort? reasoningEffort = null)
     {
         return this.TryStartRun(taskId, prompt, null, agentId, async token =>
         {
             TaskConversationSnapshot snapshot = TaskConversationSnapshot.Project(await events.ListTaskEventsAsync(taskId, cancellationToken: token).ConfigureAwait(false));
-            return adapter.RunTextAsync(providerId, modelId, snapshot.Conversation, token);
+            return adapter.RunTextAsync(providerId, modelId, snapshot.Conversation, reasoningEffort, token);
         }, null, default) is not null;
     }
 
@@ -467,7 +474,7 @@ public sealed class TaskExecutionCoordinator(
             string payload = JsonSerializer.Serialize(new { questionSeq = history.LatestQuestionSeq }, JsonDefaults.Web);
             await this.PublishEventAsync(taskId, TaskEventTypes.RegenerationStarted, payload, CancellationToken.None).ConfigureAwait(false);
             RunCompletedEvent? completion = null;
-            await foreach (AgentRunEvent item in adapter.RunTextAsync(providerId, modelId, history.Conversation, run.Token).ConfigureAwait(false))
+            await foreach (AgentRunEvent item in adapter.RunTextAsync(providerId, modelId, history.Conversation, cancellationToken: run.Token).ConfigureAwait(false))
             {
                 run.Token.ThrowIfCancellationRequested();
                 if (item is RunCompletedEvent completed)

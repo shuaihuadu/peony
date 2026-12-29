@@ -13,6 +13,7 @@ export class HostRequestError extends Error {
 }
 
 export type ExecutionMode = "PlanOnly" | "AskBeforeEdit" | "AutoHandle";
+export type ReasoningEffort = "None" | "Low" | "Medium" | "High" | "ExtraHigh";
 export type ModelApiFormat =
     | "OpenAIChatCompletions"
     | "OpenAIResponses"
@@ -23,7 +24,9 @@ export type ModelEndpointType =
     | "OpenAI"
     | "Anthropic"
     | "Google"
-    | "Azure";
+    | "Azure"
+    | "Aws"
+    | "DeepSeek";
 export type ModelAuthenticationMethod =
     | "ApiKey"
     | "AzureCli"
@@ -139,13 +142,46 @@ export interface ModelProviderConfig {
     apiFormat: ModelApiFormat | number;
     endpointType: ModelEndpointType | number;
     authenticationMethod: ModelAuthenticationMethod | number;
-    tenantId: string | null;
+    options?: Record<string, string> | null;
+    tenantId?: string | null;
     subscriptionId?: string | null;
-    clientId: string | null;
+    clientId?: string | null;
     baseUrl: string | null;
     defaultModel: string;
     enabled: boolean;
     updatedAt: string;
+}
+
+export interface ModelProviderPreset {
+    id: string;
+    name: string;
+    endpointType: ModelEndpointType | number;
+    apiFormat: ModelApiFormat | number;
+    authenticationMethod: ModelAuthenticationMethod | number;
+    baseUrl: string | null;
+    defaultModel: string;
+}
+
+export interface ModelProviderFieldDescriptor {
+    key: string;
+    isSecret: boolean;
+    required: boolean;
+    authenticationMethods: Array<ModelAuthenticationMethod | number>;
+}
+
+export interface ModelProviderEndpointDescriptor {
+    endpointType: ModelEndpointType | number;
+    supportedFormats: Array<ModelApiFormat | number>;
+    supportedAuthenticationMethods: Array<ModelAuthenticationMethod | number>;
+    defaultAuthenticationMethod: ModelAuthenticationMethod | number;
+    requiresEndpointUrl: boolean;
+    endpointPlaceholder: string;
+    fields: ModelProviderFieldDescriptor[];
+}
+
+export interface ModelProviderCatalog {
+    presets: ModelProviderPreset[];
+    endpoints: ModelProviderEndpointDescriptor[];
 }
 
 export interface FolderInfo {
@@ -398,6 +434,8 @@ export const hostClient = {
             },
         ),
 
+    getModelProviderCatalog: () =>
+        requestJson<ModelProviderCatalog>("/api/models/providers/catalog"),
     listModelProviders: () =>
         requestJson<ModelProviderConfig[]>("/api/models/providers"),
     saveModelProvider: (config: Omit<ModelProviderConfig, "updatedAt">) =>
@@ -423,6 +461,14 @@ export const hostClient = {
             {
                 method: "PUT",
                 body: JSON.stringify({ secret }),
+            },
+        ),
+    setModelSecrets: (id: string, secrets: Record<string, string> | null) =>
+        requestJson<{ providerId: string; hasSecret: boolean }>(
+            `/api/models/providers/${encodeURIComponent(id)}/secret`,
+            {
+                method: "PUT",
+                body: JSON.stringify({ secrets }),
             },
         ),
     testModelProvider: (id: string) =>
@@ -473,6 +519,9 @@ export const hostClient = {
         prompt: string;
         agentId: string;
         executionMode: ExecutionMode;
+        modelProviderId?: string | null;
+        modelId?: string | null;
+        reasoningEffort?: ReasoningEffort | null;
         contextFiles?: string[];
     }) =>
         requestJson<TaskRecord>("/api/tasks", {
@@ -484,12 +533,22 @@ export const hostClient = {
         prompt: string,
         folderId: string | null,
         contextFiles?: string[],
+        modelProviderId?: string | null,
+        modelId?: string | null,
+        reasoningEffort?: ReasoningEffort | null,
     ) =>
         requestJson<TaskRecord>(
             `/api/tasks/${encodeURIComponent(taskId)}/messages`,
             {
                 method: "POST",
-                body: JSON.stringify({ prompt, expectedWorkspace: { folderId }, contextFiles }),
+                body: JSON.stringify({
+                    prompt,
+                    expectedWorkspace: { folderId },
+                    contextFiles,
+                    ...(modelProviderId ? { modelProviderId } : {}),
+                    ...(modelId ? { modelId } : {}),
+                    ...(reasoningEffort ? { reasoningEffort } : {}),
+                }),
             },
         ),
     regenerateTaskReply: (taskId: string, replySeq: number) =>

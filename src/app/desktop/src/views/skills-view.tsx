@@ -188,7 +188,7 @@ export function SkillsView() {
                     {copy.common.chooseDirectory}
                   </button>
                   <button className="btn-primary" type="button" onClick={() => void handleAddPath()}>
-                    + {t.common.add}
+                    {t.common.add}
                   </button>
                 </div>
                 {skillPaths.map((sp) => (

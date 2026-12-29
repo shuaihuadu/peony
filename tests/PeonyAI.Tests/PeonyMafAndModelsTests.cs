@@ -654,6 +654,127 @@ public sealed class PeonyMafAndModelsTests
         }
     }
 
+    [TestMethod]
+    public void AzureAIProject_ValidatesProjectPathAndResolvesProtocolEndpoint()
+    {
+        // Arrange
+        InMemoryModelSecretStore secretStore = new();
+        secretStore.SetSecrets("proj-claude", new Dictionary<string, string> { ["clientSecret"] = "test-secret" });
+        ModelConnectionResolver resolver = new(secretStore, [new ClientSecretModelAuthenticationStrategy(), new ApiKeyModelAuthenticationStrategy()]);
+        ModelProviderConfig validClaude = new(
+            "proj-claude",
+            "Foundry Project Claude",
+            ModelApiFormat.AnthropicMessages,
+            "https://example-foundry.services.ai.azure.com/api/projects/demo-project",
+            "claude-sonnet-5.5",
+            true,
+            DateTimeOffset.UtcNow)
+        {
+            EndpointType = ModelEndpointType.Azure,
+            AuthenticationMethod = ModelAuthenticationMethod.ClientSecret,
+            Options = new Dictionary<string, string>
+            {
+                [ModelProviderConfig.TenantIdOptionKey] = "11111111-1111-1111-1111-111111111111",
+                [ModelProviderConfig.ClientIdOptionKey] = "22222222-2222-2222-2222-222222222222",
+            },
+        };
+        ModelProviderConfig invalidSubpath = validClaude with { BaseUrl = "https://example-foundry.services.ai.azure.com/openai/v1" };
+
+        // Act
+        ModelConnectionContext connection = resolver.Resolve(validClaude);
+
+        // Assert
+        Assert.AreEqual(new Uri("https://example-foundry.services.ai.azure.com/anthropic/"), connection.Endpoint);
+        Assert.ThrowsExactly<ArgumentException>(() => ChatClientFactory.ValidateConfiguration(invalidSubpath));
+    }
+
+    [TestMethod]
+    public void SecretStore_SupportsMultiKeyBundlesAndLegacyPrimaryRead()
+    {
+        // Arrange
+        InMemoryModelSecretStore store = new();
+
+        // Act
+        store.SetSecrets("aws-1", new Dictionary<string, string>
+        {
+            ["accessKeyId"] = "AKIA-TEST",
+            ["secretAccessKey"] = "SECRET-TEST",
+        });
+        IReadOnlyDictionary<string, string> bundle = store.GetSecrets("aws-1");
+        store.SetSecrets("azure-1", new Dictionary<string, string> { ["clientSecret"] = "entra-secret" });
+        string? primary = store.GetSecret("azure-1");
+        store.SetSecrets("aws-1", null);
+
+        // Assert
+        Assert.AreEqual("AKIA-TEST", bundle["accessKeyId"]);
+        Assert.AreEqual("SECRET-TEST", bundle["secretAccessKey"]);
+        Assert.AreEqual("entra-secret", primary);
+        Assert.IsTrue(store.HasSecret("azure-1"));
+        Assert.IsFalse(store.HasSecret("aws-1"));
+        Assert.IsEmpty(store.GetSecrets("aws-1"));
+    }
+
+    [TestMethod]
+    public void ModelProviderCatalog_ExposesPresetsAndAllRegisteredEndpoints()
+    {
+        // Arrange & Act
+        ModelProviderCatalog catalog = ModelProviderCatalogProvider.GetCatalog();
+
+        // Assert
+        Assert.HasCount(9, catalog.Presets);
+        Assert.IsTrue(catalog.Presets.Any(preset => preset.Id == "azure-openai" && preset.Name == "Azure OpenAI" && preset.EndpointType == ModelEndpointType.Azure));
+        Assert.IsTrue(catalog.Presets.Any(preset => preset.Id == "azure-foundry" && preset.Name == "Azure AI Foundry" && preset.EndpointType == ModelEndpointType.Azure));
+        Assert.IsTrue(catalog.Presets.Any(preset => preset.Id == "deepseek" && preset.ApiFormat == ModelApiFormat.OpenAIChatCompletions));
+        Assert.IsTrue(catalog.Presets.Any(preset => preset.Id == "azure-ai-project" && preset.EndpointType == ModelEndpointType.Azure));
+        CollectionAssert.AreEquivalent(
+            Enum.GetValues<ModelEndpointType>(),
+            catalog.Endpoints.Select(endpoint => endpoint.EndpointType).ToArray());
+    }
+
+    [TestMethod]
+    public async Task ExternalAgentEnvironmentResolver_FallsBackToFirstEnabledProviderForClaudeCodeAsync()
+    {
+        // Arrange
+        ModelProviderConfig azureFoundry = new(
+            "provider-azure-1",
+            "Azure Foundry",
+            ModelApiFormat.OpenAIResponses,
+            "https://example-foundry.services.ai.azure.com/",
+            "gpt-6.1-sol",
+            true,
+            DateTimeOffset.UtcNow)
+        {
+            EndpointType = ModelEndpointType.Azure,
+            AuthenticationMethod = ModelAuthenticationMethod.DefaultAzureCredential,
+        };
+        StaticModelProviderRepository repository = new([azureFoundry]);
+        InMemoryModelSecretStore secrets = new();
+        HostRuntimeEndpoint endpoint = new("http://127.0.0.1:19900", "host-token-xyz");
+        ExternalAgentEnvironmentResolver resolver = new(repository, secrets, endpoint);
+        AgentRunRequest request = new(Guid.CreateVersion7(), "/tmp", "hi", AgentExecutionMode.PlanOnly);
+
+        // Act
+        IReadOnlyDictionary<string, string>? env = await resolver.ResolveAsync("claude-code", request).ConfigureAwait(false);
+
+        // Assert
+        Assert.IsNotNull(env);
+        Assert.AreEqual("http://127.0.0.1:19900/compat/anthropic/provider-azure-1", env["ANTHROPIC_BASE_URL"]);
+        Assert.AreEqual("host-token-xyz", env["ANTHROPIC_API_KEY"]);
+        Assert.AreEqual("gpt-6.1-sol", env["ANTHROPIC_MODEL"]);
+    }
+
+    private sealed class StaticModelProviderRepository(IReadOnlyList<ModelProviderConfig> providers) : IModelProviderRepository
+    {
+        public Task<IReadOnlyList<ModelProviderConfig>> ListModelProvidersAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult(providers);
+
+        public Task<ModelProviderConfig> UpsertModelProviderAsync(ModelProviderConfig config, CancellationToken cancellationToken = default) =>
+            Task.FromResult(config);
+
+        public Task<bool> DeleteModelProviderAsync(string providerId, CancellationToken cancellationToken = default) =>
+            Task.FromResult(false);
+    }
+
     private sealed class FakeHttpClientFactory(HttpMessageHandler handler) : IHttpClientFactory
     {
         public HttpClient CreateClient(string name) => new(handler, disposeHandler: false);

@@ -1,7 +1,12 @@
 // Copyright (c) ShuaiHua Du. All rights reserved.
 
+using System.Text.Json;
+using Microsoft.Extensions.AI;
 using PeonyAI.AgentClientProtocol;
+using PeonyAI.ClaudeCode;
 using PeonyAI.GithubCopilot;
+using PeonyAI.Models;
+using PeonyAI.PiAgent;
 
 namespace PeonyAI.Tests;
 
@@ -99,8 +104,8 @@ public sealed class AgentRegistryAndApprovalTests
         Assert.AreEqual("@openai/codex@latest", codexPkg);
         Assert.IsTrue(hasClaude);
         Assert.AreEqual("@anthropic-ai/claude-code@latest", claudePkg);
-        Assert.IsTrue(hasCopilot);
-        Assert.AreEqual("@github/copilot@latest", copilotPkg);
+        Assert.IsFalse(hasCopilot);
+        Assert.AreEqual(string.Empty, copilotPkg);
         Assert.IsTrue(hasPi);
         Assert.AreEqual("@mariozechner/pi-coding-agent@latest", piPkg);
         Assert.IsTrue(peonyResult.Success);
@@ -199,5 +204,41 @@ public sealed class AgentRegistryAndApprovalTests
         // Act
         // Assert
         await Assert.ThrowsAsync<OperationCanceledException>(() => adapter.CheckAvailabilityAsync(cancellation.Token)).ConfigureAwait(false);
+    }
+
+    [TestMethod]
+    public void ReasoningEffort_AdaptersAndBridge_MapExpectedLevels()
+    {
+        // Arrange
+        AgentRunRequest claudeMax = new(Guid.CreateVersion7(), "/tmp", "hello", AgentExecutionMode.PlanOnly, ModelId: "gpt-6.1-sol")
+        {
+            ReasoningEffort = AgentReasoningEffort.ExtraHigh,
+        };
+        AgentRunRequest piOff = new(Guid.CreateVersion7(), "/tmp", "hello", AgentExecutionMode.AskBeforeEdit)
+        {
+            ReasoningEffort = AgentReasoningEffort.None,
+        };
+        using JsonDocument anthropicDoc = JsonDocument.Parse("""
+        {
+          "model": "gpt-6.1-sol",
+          "messages": [{ "role": "user", "content": "hi" }],
+          "output_config": { "effort": "max" }
+        }
+        """);
+
+        // Act
+        IReadOnlyList<string> claudeArgs = ClaudeCodeAgentAdapter.BuildArguments(claudeMax);
+        IReadOnlyList<string> piArgs = PiAgentAdapter.BuildArguments(piOff);
+        AnthropicMessagesBridge.TranslatedRequest translated = AnthropicMessagesBridge.TranslateRequest(anthropicDoc.RootElement, "gpt-6.1-sol");
+        ReasoningOptions? meaiReasoning = PeonyAgentAdapter.CreateReasoningOptions(AgentReasoningEffort.High);
+
+        // Assert
+        CollectionAssert.Contains(claudeArgs.ToList(), "--effort");
+        CollectionAssert.Contains(claudeArgs.ToList(), "max");
+        CollectionAssert.Contains(piArgs.ToList(), "--thinking");
+        CollectionAssert.Contains(piArgs.ToList(), "off");
+        Assert.AreEqual(ReasoningEffort.ExtraHigh, translated.Options.Reasoning?.Effort);
+        Assert.AreEqual(ReasoningEffort.High, meaiReasoning?.Effort);
+        Assert.IsNull(PeonyAgentAdapter.CreateReasoningOptions(null));
     }
 }

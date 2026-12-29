@@ -103,6 +103,7 @@ public sealed class GithubCopilotAgentAdapter(IApprovalPolicy approvalPolicy) : 
             await using CopilotClient client = CreateClient(request.FolderPath);
             await client.StartAsync(cancellationToken).ConfigureAwait(false);
 
+            SessionInferenceOptions inferenceOptions = CreateInferenceOptions(request.ReasoningEffort);
             await using CopilotSession session = string.IsNullOrWhiteSpace(request.ExternalSessionId)
                 ? await client.CreateSessionAsync(
                     new CreateSessionOptions
@@ -110,6 +111,7 @@ public sealed class GithubCopilotAgentAdapter(IApprovalPolicy approvalPolicy) : 
                         WorkingDirectory = request.FolderPath,
                         Events = new() { Streaming = true },
                         Permissions = new() { OnRequest = HandlePermissionAsync },
+                        Inference = inferenceOptions,
                     },
                     cancellationToken).ConfigureAwait(false)
                 : await client.ResumeSessionAsync(
@@ -119,6 +121,7 @@ public sealed class GithubCopilotAgentAdapter(IApprovalPolicy approvalPolicy) : 
                         WorkingDirectory = request.FolderPath,
                         Events = new() { Streaming = true },
                         Permissions = new() { OnRequest = HandlePermissionAsync },
+                        Inference = inferenceOptions,
                     },
                     cancellationToken).ConfigureAwait(false);
 
@@ -186,6 +189,19 @@ public sealed class GithubCopilotAgentAdapter(IApprovalPolicy approvalPolicy) : 
         {
             writer.TryComplete();
         }
+    }
+
+    private static SessionInferenceOptions CreateInferenceOptions(AgentReasoningEffort? effort)
+    {
+        string? mapped = effort switch
+        {
+            AgentReasoningEffort.Low => "low",
+            AgentReasoningEffort.Medium => "medium",
+            AgentReasoningEffort.High => "high",
+            AgentReasoningEffort.ExtraHigh => "xhigh",
+            _ => null,
+        };
+        return mapped is null ? new SessionInferenceOptions() : new SessionInferenceOptions { ReasoningEffort = mapped };
     }
 
     private static CopilotClient CreateClient(string? workingDirectory = null)

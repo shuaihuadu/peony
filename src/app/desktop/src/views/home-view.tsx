@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { type CSSProperties, useEffect, useMemo, useRef, useState } from "react";
 import { keepPreviousData, skipToken, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowUp, ChevronLeft, ChevronRight, Eye, ExternalLink, Square } from "lucide-react";
+import { ArrowUp, BotPlus, ChevronLeft, ChevronRight, Plus, Square } from "lucide-react";
+import { AgentIcon } from "../components/agent-icon";
 import { ResponseMarkdown } from "../components/response-markdown";
 import { AnimatedLogo } from "../components/ui/animated-logo";
 import { Loading } from "../components/ui/loading";
@@ -11,6 +12,7 @@ import {
     HostRequestError,
     type ApprovalAction,
     type ExecutionMode,
+    type ReasoningEffort,
     type ReplyFeedback,
     type StreamedTaskEvent,
 } from "../shared/network/host-client";
@@ -55,12 +57,14 @@ export function HomeView() {
     const [savingWorkspace, setSavingWorkspace] = useState(false);
     const [sending, setSending] = useState(false);
     const [draftAgentId, setDraftAgentId] = useState<string>("peony-agent");
+    const [draftModelProviderId, setDraftModelProviderId] = useState<string | null>(null);
+    const [draftReasoningEffort, setDraftReasoningEffort] = useState<ReasoningEffort | null>(null);
     const [draftMode, setDraftMode] = useState<ExecutionMode>("AskBeforeEdit");
     const [prompt, setPrompt] = useState("");
     const [attachments, setAttachments] = useState<{ folderId: string; files: string[] } | null>(null);
     const [previewSelection, setPreviewSelection] = useState<{ taskId: string; artifactId: string } | null>(null);
     const [openPopover, setOpenPopover] = useState<
-        "folder" | "file" | "agent" | "mode" | null
+        "folder" | "file" | "agent" | "model" | "mode" | null
     >(null);
     const [eventsByTask, setEventsByTask] = useState<
         Record<string, StreamedTaskEvent[]>
@@ -91,6 +95,10 @@ export function HomeView() {
     const agentsQuery = useQuery({
         queryKey: ["agents"],
         queryFn: hostClient.listAgents,
+    });
+    const modelProvidersQuery = useQuery({
+        queryKey: ["model-providers"],
+        queryFn: hostClient.listModelProviders,
     });
     const profilesQuery = useQuery({
         queryKey: ["profiles"],
@@ -149,24 +157,30 @@ export function HomeView() {
         const builtinCapabilities = (agentsQuery.data?.adapters ?? []).find(
             (item) => item.descriptor.origin === "Builtin" || item.descriptor.origin === 0 || item.descriptor.id === "peony",
         )?.descriptor.capabilities;
+        const userDefinedList = agentsQuery.data?.userDefinedAgents ?? [];
         const adapters = (agentsQuery.data?.adapters ?? []).map((item) => {
             const isBuiltin = item.descriptor.origin === "Builtin" || item.descriptor.origin === 0 || item.descriptor.id === "peony";
+            const normalizedId =
+                item.descriptor.id === "peony"
+                    ? "peony-agent"
+                    : item.descriptor.id;
+            const definition = userDefinedList.find(
+                (entry) => entry.id === normalizedId,
+            );
             return {
-                id:
-                    item.descriptor.id === "peony"
-                        ? "peony-agent"
-                        : item.descriptor.id,
+                id: normalizedId,
                 name: item.descriptor.displayName,
                 desc: item.availability.isAvailable
                     ? item.descriptor.description
                     : (item.availability.message ?? t.common.unavailable),
                 available: item.availability.isAvailable,
                 color: item.descriptor.accentColor,
+                defaultModelProviderId: definition?.modelProviderId ?? null,
                 supportsFolderlessChat: item.descriptor.capabilities?.supportsFolderlessChat ?? isBuiltin,
                 supportsReplyRegeneration: item.descriptor.capabilities?.supportsReplyRegeneration ?? isBuiltin,
             };
         });
-        const userDefined = (agentsQuery.data?.userDefinedAgents ?? [])
+        const userDefined = userDefinedList
             .filter(
                 (item) => !adapters.some((adapter) => adapter.id === item.id),
             )
@@ -176,6 +190,7 @@ export function HomeView() {
                 desc: item.description,
                 available: true,
                 color: item.accentColor,
+                defaultModelProviderId: item.modelProviderId ?? null,
                 supportsFolderlessChat: builtinCapabilities?.supportsFolderlessChat ?? true,
                 supportsReplyRegeneration: builtinCapabilities?.supportsReplyRegeneration ?? true,
             }));
@@ -187,6 +202,116 @@ export function HomeView() {
         activeAgentId === "peony" ? "peony-agent" : activeAgentId;
     const activeAgent =
         allAgents.find((a) => a.id === normalizedActiveAgentId) ?? allAgents[0];
+    const enabledModelProviders = useMemo(
+        () => (modelProvidersQuery.data ?? []).filter((provider) => provider.enabled),
+        [modelProvidersQuery.data],
+    );
+    const selectedModelProvider =
+        enabledModelProviders.find((provider) => provider.id === draftModelProviderId) ??
+        null;
+    const supportsCustomModelSelection =
+        (activeAgent?.supportsFolderlessChat ?? normalizedActiveAgentId === "peony-agent") ||
+        normalizedActiveAgentId === "claude-code";
+    const agentDefaultModelProvider =
+        (activeAgent?.defaultModelProviderId
+            ? enabledModelProviders.find(
+                  (provider) =>
+                      provider.id === activeAgent.defaultModelProviderId,
+              )
+            : null) ??
+        enabledModelProviders[0] ??
+        null;
+    const effectiveModelProvider =
+        selectedModelProvider ?? agentDefaultModelProvider;
+    const reasoningOptions = useMemo<
+        ReadonlyArray<{ value: ReasoningEffort; label: string }>
+    >(() => {
+        if (normalizedActiveAgentId === "antigravity") {
+            return [];
+        }
+
+        const modelName = (effectiveModelProvider?.defaultModel ?? "").toLowerCase();
+        const isClaudeModel =
+            normalizedActiveAgentId === "claude-code" ||
+            (supportsCustomModelSelection &&
+                (effectiveModelProvider?.apiFormat === "AnthropicMessages" ||
+                    effectiveModelProvider?.endpointType === "Anthropic" ||
+                    modelName.includes("claude")));
+        if (isClaudeModel) {
+            return [
+                { value: "Low", label: t.home.reasoningLow },
+                { value: "Medium", label: t.home.reasoningMedium },
+                { value: "High", label: t.home.reasoningHigh },
+                { value: "ExtraHigh", label: t.home.reasoningMax },
+            ];
+        }
+
+        if (normalizedActiveAgentId === "github-copilot") {
+            return [
+                { value: "Low", label: t.home.reasoningLow },
+                { value: "Medium", label: t.home.reasoningMedium },
+                { value: "High", label: t.home.reasoningHigh },
+                { value: "ExtraHigh", label: t.home.reasoningExtraHigh },
+            ];
+        }
+
+        const isGeminiModel =
+            supportsCustomModelSelection &&
+            (effectiveModelProvider?.apiFormat === "GeminiGenerateContent" ||
+                effectiveModelProvider?.endpointType === "Google" ||
+                modelName.includes("gemini"));
+        if (isGeminiModel) {
+            return [
+                { value: "None", label: t.home.reasoningNone },
+                { value: "Low", label: t.home.reasoningLow },
+                { value: "Medium", label: t.home.reasoningMedium },
+                { value: "High", label: t.home.reasoningHigh },
+            ];
+        }
+
+        return [
+            { value: "None", label: t.home.reasoningNone },
+            { value: "Low", label: t.home.reasoningLow },
+            { value: "Medium", label: t.home.reasoningMedium },
+            { value: "High", label: t.home.reasoningHigh },
+            { value: "ExtraHigh", label: t.home.reasoningExtraHigh },
+        ];
+    }, [
+        effectiveModelProvider,
+        normalizedActiveAgentId,
+        supportsCustomModelSelection,
+        t.home.reasoningExtraHigh,
+        t.home.reasoningHigh,
+        t.home.reasoningLow,
+        t.home.reasoningMax,
+        t.home.reasoningMedium,
+        t.home.reasoningNone,
+    ]);
+    const effectiveReasoningEffort = reasoningOptions.some(
+        (option) => option.value === draftReasoningEffort,
+    )
+        ? draftReasoningEffort
+        : null;
+    const reasoningStops = useMemo<
+        ReadonlyArray<{ value: ReasoningEffort | null; label: string }>
+    >(
+        () =>
+            reasoningOptions.length > 0
+                ? [
+                      { value: null, label: t.home.reasoningDefault },
+                      ...reasoningOptions,
+                  ]
+                : [],
+        [reasoningOptions, t.home.reasoningDefault],
+    );
+    const activeReasoningIndex = Math.max(
+        0,
+        reasoningStops.findIndex(
+            (stop) => stop.value === effectiveReasoningEffort,
+        ),
+    );
+    const activeReasoningLabel =
+        reasoningStops[activeReasoningIndex]?.label ?? t.home.reasoningDefault;
     const activeMode: ExecutionMode = activeTask
         ? normalizeMode(activeTask.executionMode)
         : draftMode;
@@ -359,6 +484,13 @@ export function HomeView() {
         }
 
         setSending(true);
+        const chosenProviderId = supportsCustomModelSelection
+            ? selectedModelProvider?.id
+            : undefined;
+        const chosenModelId = supportsCustomModelSelection
+            ? selectedModelProvider?.defaultModel
+            : undefined;
+        const chosenReasoningEffort = effectiveReasoningEffort ?? undefined;
         try {
             if (!activeTask) {
                 const created = await hostClient.createTask({
@@ -366,6 +498,9 @@ export function HomeView() {
                     prompt: trimmed,
                     agentId: draftAgentId,
                     executionMode: activeFolderId ? draftMode : "PlanOnly",
+                    ...(chosenProviderId ? { modelProviderId: chosenProviderId } : {}),
+                    ...(chosenModelId ? { modelId: chosenModelId } : {}),
+                    ...(chosenReasoningEffort ? { reasoningEffort: chosenReasoningEffort } : {}),
                     contextFiles: activeFolderId ? attachedFiles : undefined,
                 });
                 setPrompt((current) => current === prompt ? "" : current);
@@ -381,6 +516,9 @@ export function HomeView() {
                     trimmed,
                     activeFolderId,
                     activeFolderId ? attachedFiles : undefined,
+                    chosenProviderId,
+                    chosenModelId,
+                    chosenReasoningEffort,
                 );
                 if (useAppStore.getState().selectedTaskId === activeTask.id) {
                     setPrompt((current) => current === prompt ? "" : current);
@@ -530,18 +668,9 @@ export function HomeView() {
                         }}
                     >
                         <span className="new-task-left">
-                            <svg
-                                width="15"
-                                height="15"
-                                viewBox="0 0 24 24"
-                                fill="none"
-                                stroke="currentColor"
-                                strokeWidth="2"
-                            >
-                                <path d="M12 5v14M5 12h14" />
-                            </svg>
                             <span>{t.home.newTask}</span>
                         </span>
+                        <Plus size={15} aria-hidden="true" />
                     </button>
                 </div>
 
@@ -561,15 +690,21 @@ export function HomeView() {
                                 const folder = folders.find(
                                     (f) => f.id === task.folderId,
                                 );
+                                const normalizedTaskAgentId =
+                                    task.agentId === "peony"
+                                        ? "peony-agent"
+                                        : task.agentId;
                                 const agent = allAgents.find(
-                                    (a) => a.id === task.agentId,
+                                    (a) => a.id === normalizedTaskAgentId,
                                 );
                                 return (
                                     <TaskListRow
                                         key={task.id}
                                         task={task}
                                         active={activeTask?.id === task.id}
+                                        agentId={normalizedTaskAgentId}
                                         agentName={agent?.name ?? task.agentId}
+                                        agentColor={agent?.color ?? "var(--accent)"}
                                         folderName={folder?.name ?? ""}
                                         running={["running", "approval", "queued"].includes(task.status)}
                                         text={t}
@@ -997,7 +1132,7 @@ export function HomeView() {
                                                 }
                                             >
                                                 <span className="popover-item-title">
-                                                    + {t.home.addFolder}
+                                                    {t.home.addFolder}
                                                 </span>
                                             </button>
                                         </div>
@@ -1081,11 +1216,17 @@ export function HomeView() {
                                             )
                                         }
                                     >
-                                        <span
-                                            className="agent-dot"
-                                            style={{
-                                                background: activeAgent?.color,
-                                            }}
+                                        <AgentIcon
+                                            agentId={normalizedActiveAgentId}
+                                            displayName={
+                                                activeAgent?.name ?? "Peony"
+                                            }
+                                            accentColor={
+                                                activeAgent?.color ??
+                                                "var(--accent)"
+                                            }
+                                            size={18}
+                                            decorative
                                         />
                                         <span>
                                             {activeAgent?.name ?? "Peony"}
@@ -1096,27 +1237,52 @@ export function HomeView() {
                                             {allAgents.map((agent) => (
                                                 <button
                                                     key={agent.id}
-                                                    className={`popover-item ${agent.id === activeAgentId ? "selected" : ""}`}
+                                                    className={`popover-item popover-item-inline ${agent.id === normalizedActiveAgentId ? "selected" : ""}`}
                                                     type="button"
                                                     disabled={!agent.available}
                                                     onClick={() => {
+                                                        if (
+                                                            activeTask &&
+                                                            agent.id !==
+                                                                normalizedActiveAgentId
+                                                        ) {
+                                                            setSelectedTaskId(
+                                                                null,
+                                                            );
+                                                            setDraftFolderId(
+                                                                activeFolderId,
+                                                            );
+                                                            setDrawerOpen(false);
+                                                        }
+                                                        if (
+                                                            agent.id !==
+                                                            normalizedActiveAgentId
+                                                        ) {
+                                                            setDraftModelProviderId(
+                                                                null,
+                                                            );
+                                                        }
                                                         setDraftAgentId(
                                                             agent.id,
                                                         );
                                                         setOpenPopover(null);
                                                     }}
                                                 >
+                                                    <AgentIcon
+                                                        agentId={agent.id}
+                                                        displayName={agent.name}
+                                                        accentColor={agent.color}
+                                                        size={20}
+                                                        decorative
+                                                    />
                                                     <span className="popover-item-title">
                                                         {agent.name}
-                                                    </span>
-                                                    <span className="popover-item-desc">
-                                                        {agent.desc}
                                                     </span>
                                                 </button>
                                             ))}
                                             <div className="popover-divider" />
                                             <button
-                                                className="popover-item"
+                                                className="popover-item popover-item-inline"
                                                 type="button"
                                                 onClick={() => {
                                                     setOpenPopover(null);
@@ -1126,6 +1292,11 @@ export function HomeView() {
                                                     );
                                                 }}
                                             >
+                                                <BotPlus
+                                                    size={16}
+                                                    className="popover-item-icon"
+                                                    aria-hidden="true"
+                                                />
                                                 <span className="popover-item-title">
                                                     {copy.common.newAgent}
                                                 </span>
@@ -1133,6 +1304,81 @@ export function HomeView() {
                                         </div>
                                     )}
                                 </div>
+
+                                {supportsCustomModelSelection &&
+                                    enabledModelProviders.length > 0 && (
+                                        <div
+                                            className="popover-anchor"
+                                            onClick={(e) => e.stopPropagation()}
+                                        >
+                                            <button
+                                                className="pill-btn"
+                                                type="button"
+                                                onClick={() =>
+                                                    setOpenPopover(
+                                                        openPopover === "model"
+                                                            ? null
+                                                            : "model",
+                                                    )
+                                                }
+                                            >
+                                                <span>
+                                                    {effectiveModelProvider?.defaultModel ??
+                                                        ""}
+                                                </span>
+                                            </button>
+                                            {openPopover === "model" && (
+                                                <div className="popover">
+                                                    {enabledModelProviders.map(
+                                                        (provider) => (
+                                                            <button
+                                                                key={provider.id}
+                                                                className={`popover-item ${provider.id === effectiveModelProvider?.id ? "selected" : ""}`}
+                                                                type="button"
+                                                                onClick={() => {
+                                                                    setDraftModelProviderId(
+                                                                        provider.id,
+                                                                    );
+                                                                    setOpenPopover(
+                                                                        null,
+                                                                    );
+                                                                }}
+                                                            >
+                                                                <span className="popover-item-title">
+                                                                    {
+                                                                        provider.defaultModel
+                                                                    }
+                                                                </span>
+                                                                <span className="popover-item-desc">
+                                                                    {
+                                                                        provider.name
+                                                                    }
+                                                                </span>
+                                                            </button>
+                                                        ),
+                                                    )}
+                                                    <div className="popover-divider" />
+                                                    <button
+                                                        className="popover-item"
+                                                        type="button"
+                                                        onClick={() => {
+                                                            setOpenPopover(null);
+                                                            setActiveView(
+                                                                "settings",
+                                                            );
+                                                            setSettingsSection(
+                                                                "models",
+                                                            );
+                                                        }}
+                                                    >
+                                                        <span className="popover-item-title">
+                                                            {t.home.manageModels}
+                                                        </span>
+                                                    </button>
+                                                </div>
+                                            )}
+                                        </div>
+                                    )}
 
                                 <div
                                     className="popover-anchor"
@@ -1192,6 +1438,43 @@ export function HomeView() {
                             </div>
 
                             <div className="composer-submit">
+                                {reasoningStops.length > 0 && (
+                                    <label
+                                        className="reasoning-slider-group"
+                                        title={`${t.home.reasoningLabel}: ${activeReasoningLabel}`}
+                                    >
+                                        <span className="reasoning-slider-caption">
+                                            {t.home.reasoningLabel}
+                                        </span>
+                                        <input
+                                            className={`reasoning-slider ${effectiveReasoningEffort ? "is-active" : ""}`}
+                                            type="range"
+                                            min={0}
+                                            max={reasoningStops.length - 1}
+                                            step={1}
+                                            value={activeReasoningIndex}
+                                            aria-label={t.home.reasoningLabel}
+                                            aria-valuetext={activeReasoningLabel}
+                                            style={
+                                                {
+                                                    "--slider-progress": `${reasoningStops.length > 1 ? (activeReasoningIndex / (reasoningStops.length - 1)) * 100 : 0}%`,
+                                                } as CSSProperties
+                                            }
+                                            onChange={(e) => {
+                                                const nextIndex = Number(
+                                                    e.target.value,
+                                                );
+                                                setDraftReasoningEffort(
+                                                    reasoningStops[nextIndex]
+                                                        ?.value ?? null,
+                                                );
+                                            }}
+                                        />
+                                        <span className="reasoning-slider-value">
+                                            {activeReasoningLabel}
+                                        </span>
+                                    </label>
+                                )}
                                 {activeTask && isExecuting ? (
                                     <button className="send-btn" type="button" title={t.common.stop}
                                         aria-label={t.common.stop} disabled={stopping}
@@ -1252,7 +1535,7 @@ export function HomeView() {
                                         <button className="btn-secondary" type="button" aria-pressed={selectedArtifactId === artifact.id}
                                             aria-label={`${t.home.previewArtifact}: ${artifact.label}`} title={t.home.previewArtifact}
                                             onClick={() => setPreviewSelection(selectedArtifactId === artifact.id ? null : { taskId: activeTask!.id, artifactId: artifact.id })}>
-                                            <Eye size={16} />
+                                            {t.home.previewArtifact}
                                         </button>
                                         <button className="btn-secondary" type="button" aria-label={`${t.home.openArtifact}: ${artifact.label}`} title={t.home.openArtifact}
                                             onClick={async () => {
@@ -1262,7 +1545,7 @@ export function HomeView() {
                                                     showToast(t.home.artifactUnavailable);
                                                 }
                                             }}>
-                                            <ExternalLink size={16} />
+                                            {t.home.openArtifact}
                                         </button>
                                     </div>
                                 </div>

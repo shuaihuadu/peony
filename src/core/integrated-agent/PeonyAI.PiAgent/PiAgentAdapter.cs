@@ -42,7 +42,7 @@ public sealed class PiAgentAdapter(IExternalProcessRunner processRunner) : IAgen
             yield break;
         }
 
-        List<string> args = ["-p", request.Prompt];
+        IReadOnlyList<string> args = BuildArguments(request);
         yield return new StepUpdatedEvent("pi-start", "已启动本机 Pi Agent", $"Working directory: {request.FolderPath}", true);
 
         StringBuilder stderr = new();
@@ -67,5 +67,33 @@ public sealed class PiAgentAdapter(IExternalProcessRunner processRunner) : IAgen
         }
 
         yield return new RunCompletedEvent("Completed");
+    }
+
+    /// <summary>
+    /// 构造调用本机 <c>pi</c> CLI 的命令行参数列表。
+    /// </summary>
+    /// <param name="request">任务执行请求。</param>
+    /// <returns>命令行参数列表。</returns>
+    public static IReadOnlyList<string> BuildArguments(AgentRunRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+
+        List<string> args = ["-p", request.Prompt];
+        string? thinking = request.ReasoningEffort switch
+        {
+            AgentReasoningEffort.None => "off",
+            AgentReasoningEffort.Low => "low",
+            AgentReasoningEffort.Medium => "medium",
+            AgentReasoningEffort.High => "high",
+            AgentReasoningEffort.ExtraHigh => "xhigh",
+            _ => null,
+        };
+        if (thinking is not null)
+        {
+            args.Add("--thinking");
+            args.Add(thinking);
+        }
+
+        return args;
     }
 }

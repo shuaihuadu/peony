@@ -4,7 +4,7 @@ const chinese = {
     common: {
         folderPath: "请输入本地文件夹绝对路径",
         chooseDirectory: "选择目录",
-        newAgent: "+ 设计新智能体",
+        newAgent: "设计新智能体",
     },
     home: {
         denied: "已取消执行",
@@ -55,7 +55,7 @@ const chinese = {
         toolsDescription: "管理系统内置工具",
         emptyTools: "暂无内置工具。",
         mcpDescription: "管理本地或远程 MCP 服务",
-        addMcp: "+ 添加 MCP",
+        addMcp: "添加 MCP",
         mcpFormTitle: "添加 MCP 服务",
         mcpName: "服务名称",
         mcpNamePlaceholder: "例如：本地文件系统",
@@ -142,6 +142,7 @@ const chinese = {
         noAgentDescription: "暂无简介",
         noAgentInstructions: "暂无工作说明",
         agentsDescription: "管理专属智能体、内置 Peony 智能体与本机外部智能体。",
+        modelsDescription: "配置模型服务供应商、API 格式与认证方式；API Key 等密钥仅保存在系统安全存储中。",
         customAgents: (count: number) => `自定义智能体（${count}）`,
         defaultModel: "默认模型",
         custom: "自定义",
@@ -161,7 +162,7 @@ export const viewCopy: Record<AppLocale, typeof chinese> = {
         common: {
             folderPath: "Enter the absolute path to a local folder",
             chooseDirectory: "Choose folder",
-            newAgent: "+ Design an agent",
+            newAgent: "Design an agent",
         },
         home: {
             denied: "Operation declined",
@@ -212,7 +213,7 @@ export const viewCopy: Record<AppLocale, typeof chinese> = {
             toolsDescription: "Manage built-in tools",
             emptyTools: "No built-in tools available.",
             mcpDescription: "Manage local or remote MCP servers",
-            addMcp: "+ Add MCP server",
+            addMcp: "Add MCP server",
             mcpFormTitle: "Add MCP server",
             mcpName: "Server name",
             mcpNamePlaceholder: "For example: Local file system",
@@ -298,6 +299,7 @@ export const viewCopy: Record<AppLocale, typeof chinese> = {
             unnamedAgent: "Unnamed agent",
             noAgentDescription: "No description",
             noAgentInstructions: "No instructions",
+            modelsDescription: "Configure model providers, API formats, and authentication; API keys and secrets are stored only in OS secure storage.",
             agentsDescription: "Manage your custom agents, the built-in Peony Agent, and external runtimes.",
             customAgents: (count) => `Custom agents (${count})`,
             defaultModel: "Default model",

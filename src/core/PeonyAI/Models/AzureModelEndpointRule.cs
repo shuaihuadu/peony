@@ -3,10 +3,12 @@
 namespace PeonyAI;
 
 /// <summary>
-/// Azure 平台端点规则，校验 HTTPS 资源地址、部署名称与 Entra 身份参数，并拼接对应协议的路由后缀。
+/// Azure 平台端点规则，统一兼容 Azure OpenAI、Azure AI Foundry 资源根地址与 Azure AI Project 项目地址（<c>/api/projects/{project}</c>）。
 /// </summary>
 internal sealed class AzureModelEndpointRule : IModelEndpointRule
 {
+    private const string ProjectsPrefix = "/api/projects/";
+
     /// <inheritdoc />
     public ModelEndpointType EndpointType => ModelEndpointType.Azure;
 
@@ -20,11 +22,17 @@ internal sealed class AzureModelEndpointRule : IModelEndpointRule
 
         if (!Uri.TryCreate(config.BaseUrl, UriKind.Absolute, out Uri? endpoint)
             || endpoint.Scheme != Uri.UriSchemeHttps || !string.IsNullOrEmpty(endpoint.UserInfo)
-            || endpoint.AbsolutePath != "/" || !string.IsNullOrEmpty(endpoint.Query) || !string.IsNullOrEmpty(endpoint.Fragment))
+            || !IsSupportedAzurePath(endpoint.AbsolutePath)
+            || !string.IsNullOrEmpty(endpoint.Query) || !string.IsNullOrEmpty(endpoint.Fragment))
         {
-            return (PeonyErrors.InvalidAzureEndpoint, "Azure OpenAI requires an HTTPS resource endpoint without a path, query or credentials.");
+            return (PeonyErrors.InvalidAzureEndpoint, "Azure requires an HTTPS resource endpoint or an Azure AI Project endpoint (/api/projects/<project>) without query or credentials.");
         }
 
+        return ValidateAzureIdentity(config, endpoint);
+    }
+
+    internal static (ErrorDescriptor Error, string Message)? ValidateAzureIdentity(ModelProviderConfig config, Uri endpoint)
+    {
         if (config.AuthenticationMethod == ModelAuthenticationMethod.DefaultAzureCredential)
         {
             if (!IsPublicAzureResource(endpoint))
@@ -68,8 +76,27 @@ internal sealed class AzureModelEndpointRule : IModelEndpointRule
     public Uri ResolveEndpoint(ModelProviderConfig config)
     {
         string baseUrl = config.BaseUrl ?? throw new InvalidOperationException("Endpoint URL is required.");
+        Uri parsed = new(baseUrl);
+        Uri resourceRoot = new(parsed.GetLeftPart(UriPartial.Authority) + "/");
         string suffix = config.ApiFormat == ModelApiFormat.AnthropicMessages ? "anthropic/" : "openai/v1/";
-        return new Uri(new Uri(baseUrl.TrimEnd('/') + "/"), suffix);
+        return new Uri(resourceRoot, suffix);
+    }
+
+    private static bool IsSupportedAzurePath(string absolutePath)
+    {
+        if (absolutePath == "/")
+        {
+            return true;
+        }
+
+        string trimmed = absolutePath.TrimEnd('/');
+        if (!trimmed.StartsWith(ProjectsPrefix, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        string projectName = trimmed[ProjectsPrefix.Length..];
+        return !string.IsNullOrWhiteSpace(projectName) && !projectName.Contains('/', StringComparison.Ordinal);
     }
 
     private static bool IsPublicAzureResource(Uri endpoint) => endpoint.IsDefaultPort && endpoint.HostNameType == UriHostNameType.Dns

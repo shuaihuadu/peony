@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactElement } from "react";
-import { Ellipsis, Pencil, Pin, PinOff, Trash2 } from "lucide-react";
+import { Ellipsis, Pin } from "lucide-react";
+import { AgentIcon } from "../components/agent-icon";
 import { type UiDictionary } from "../shared/i18n/resources";
 import { hostClient, HostRequestError, type TaskRecord } from "../shared/network/host-client";
 
@@ -9,7 +10,9 @@ type DialogAction = "rename" | "delete";
 interface TaskListRowProps {
     task: TaskRecord;
     active: boolean;
+    agentId: string;
     agentName: string;
+    agentColor: string;
     folderName: string;
     running: boolean;
     text: UiDictionary;
@@ -17,7 +20,7 @@ interface TaskListRowProps {
     onUpdated: (action: TaskListAction) => Promise<void>;
 }
 
-export function TaskListRow({ task, active, agentName, folderName, running, text, onSelect, onUpdated }: TaskListRowProps): ReactElement {
+export function TaskListRow({ task, active, agentId, agentName, agentColor, folderName, running, text, onSelect, onUpdated }: TaskListRowProps): ReactElement {
     const menuId = useId();
     const menu = useRef<HTMLDivElement>(null);
     const trigger = useRef<HTMLButtonElement>(null);
@@ -89,7 +92,16 @@ export function TaskListRow({ task, active, agentName, folderName, running, text
                     {pinned && <Pin size={13} className="task-pin-icon" aria-label={text.home.unpinTask} />}
                 </div>
                 <div className="task-row-sub">
-                    <span className="task-agent-tag">{agentName}</span>
+                    <span className="task-agent-tag">
+                        <AgentIcon
+                            agentId={agentId}
+                            displayName={agentName}
+                            accentColor={agentColor}
+                            size={15}
+                            decorative
+                        />
+                        <span>{agentName}</span>
+                    </span>
                     <span className="task-folder-name">{folderName}</span>
                 </div>
             </button>
@@ -99,14 +111,13 @@ export function TaskListRow({ task, active, agentName, folderName, running, text
             </button>
             <div className="task-action-menu" id={menuId} popover="auto" ref={menu} aria-label={text.home.taskActions}>
                 <button type="button" disabled={pending} onClick={() => openDialog("rename")}>
-                    <Pencil size={15} aria-hidden="true" />{text.home.renameTask}
+                    {text.home.renameTask}
                 </button>
                 <button type="button" disabled={pending} onClick={() => void applyAction(pinned ? "unpin" : "pin")}>
-                    {pinned ? <PinOff size={15} aria-hidden="true" /> : <Pin size={15} aria-hidden="true" />}
                     {pinned ? text.home.unpinTask : text.home.pinTask}
                 </button>
                 <button type="button" disabled={pending || running} className="task-delete" onClick={() => openDialog("delete")}>
-                    <Trash2 size={15} aria-hidden="true" />{text.home.deleteTask}
+                    {text.home.deleteTask}
                 </button>
                 {running && <p className="task-action-note">{text.home.deleteTaskBusy}</p>}
                 {!dialogAction && error && <p className="task-action-error" role="alert">{error}</p>}

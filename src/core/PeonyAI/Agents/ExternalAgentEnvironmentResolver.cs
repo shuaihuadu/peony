@@ -30,11 +30,6 @@ public sealed class ExternalAgentEnvironmentResolver(
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
-        if (string.IsNullOrWhiteSpace(request.ModelProviderId))
-        {
-            return request.EnvironmentVariables;
-        }
-
         IAgentEnvironmentStrategy? strategy = this._strategies.FirstOrDefault(s => s.CanHandle(agentId));
         if (strategy is null)
         {
@@ -42,8 +37,10 @@ public sealed class ExternalAgentEnvironmentResolver(
         }
 
         IReadOnlyList<ModelProviderConfig> providers = await store.ListModelProvidersAsync(cancellationToken).ConfigureAwait(false);
-        ModelProviderConfig? provider = providers.FirstOrDefault(p =>
-            string.Equals(p.Id, request.ModelProviderId, StringComparison.OrdinalIgnoreCase));
+        // 若任务显式指定了模型提供方，则严格按编号查找；未指定时自动选用第一个已启用的 AI 模型。
+        ModelProviderConfig? provider = !string.IsNullOrWhiteSpace(request.ModelProviderId)
+            ? providers.FirstOrDefault(p => string.Equals(p.Id, request.ModelProviderId, StringComparison.OrdinalIgnoreCase))
+            : providers.FirstOrDefault(static p => p.Enabled);
         if (provider is null)
         {
             return request.EnvironmentVariables;
