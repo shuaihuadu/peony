@@ -20,7 +20,7 @@ import type { HostConnection, HostLifecycle } from "../src/global.js";
 declare const __PEONYAI_BUILD_NUMBER__: string;
 declare const __PEONYAI_COMMIT_SHA__: string;
 
-app.setName("Peony AI");
+app.setName("Peony");
 
 const desktopScheme = "peonyai";
 const desktopHost = "desktop";
@@ -405,7 +405,7 @@ const createWindow = (): void => {
         minHeight: Math.min(720, workAreaSize.height),
         icon: applicationIconPath,
         show: false,
-        title: "Peony AI",
+        title: "Peony",
         backgroundColor: "#f2f3f0",
         webPreferences: {
             preload: join(__dirname, "../preload/index.cjs"),

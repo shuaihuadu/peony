@@ -7,7 +7,7 @@ const PROTOTYPES = new URL("../../../../prototypes/logo/v2/", import.meta.url);
 const ANIMATIONS = new URL("src/components/ui/logo-animations/", DESKTOP);
 const ANIMATION_IDS = "01 04 07 08 11 13 15 20 21 23 28 31 33 35 37 42 46 47".split(" ");
 const source = await readFile(new URL("app-logo.svg", PROTOTYPES), "utf8");
-const logo = source.replace(/<title>[^<]*<\/title>/, "<title>Peony AI</title>")
+const logo = source.replace(/<title>[^<]*<\/title>/, "<title>Peony</title>")
     .replace(/^[ \t]*<path fill="[^"]+" d="M0 0H1024V1024H0Z"\/>\r?\n/m, "");
 const layers = [];
 const animations = new Map();

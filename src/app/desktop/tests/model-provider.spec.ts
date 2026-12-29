@@ -94,9 +94,13 @@ await import(${JSON.stringify(pathToFileURL(join(desktopDirectory, "out/main/ind
                 await page.getByRole("button", { name: "主页", exact: true }).click();
             }
             expect(await application.evaluate(({ app }) => app.getPath("userData"))).toBe(directory);
+            await expect.poll(
+                () => page.evaluate(() => window.peonyai?.getHostConnection() ?? null),
+                { timeout: 30_000 },
+            ).not.toBeNull();
+            await expect(notice).toHaveCount(0, { timeout: 30_000 });
             await expect(page.locator(".pill-btn").filter({ has: page.locator(".agent-badge-avatar") }))
-                .toHaveText("Peony Agent", { timeout: 30_000 });
-            await expect(notice).toHaveCount(0);
+                .toHaveText("Peony", { timeout: 30_000 });
             expect(existsSync(join(directory, "peonyai.db"))).toBe(true);
             const port = await page.evaluate(async () => {
                 const connection = await window.peonyai!.getHostConnection();
@@ -188,7 +192,7 @@ await import(${JSON.stringify(pathToFileURL(join(desktopDirectory, "out/main/ind
             await page.getByRole("button", { name: "设置", exact: true }).click();
             await page.getByRole("button", { name: "智能体", exact: true }).click();
             const peony = page.locator(".agent-card").filter({
-                has: page.getByRole("heading", { name: "Peony Agent", exact: true }),
+                has: page.getByRole("heading", { name: "Peony", exact: true }),
             });
             await peony.getByRole("button", { name: "编辑", exact: true }).click();
             await expect(page.locator(".studio-form textarea")).toHaveValue(/工作原则/);
@@ -320,19 +324,19 @@ test("model providers and default agent save, edit and reload through real Elect
         const agentPicker = page
             .locator(".pill-btn")
             .filter({ has: page.locator(".agent-badge-avatar") });
-        await expect(agentPicker).toHaveText("Peony Agent");
+        await expect(agentPicker).toHaveText("Peony");
         await agentPicker.click();
         await expect(
             page
                 .locator(".popover-item-title")
-                .filter({ hasText: /^Peony Agent$/ }),
-        ).toHaveCount(1);
+                .filter({ hasText: /^Peony$/ }),
+        ).toHaveCount(1, { timeout: 15_000 });
         await agentPicker.click();
         await page.getByRole("button", { name: "设置", exact: true }).click();
         await page.getByRole("button", { name: "智能体", exact: true }).click();
         const peonyCard = page.locator(".agent-card").filter({
             has: page.getByRole("heading", {
-                name: "Peony Agent",
+                name: "Peony",
                 exact: true,
             }),
         });

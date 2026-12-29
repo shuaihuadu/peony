@@ -300,7 +300,7 @@ export const viewCopy: Record<AppLocale, typeof chinese> = {
             noAgentDescription: "No description",
             noAgentInstructions: "No instructions",
             modelsDescription: "Configure model providers, API formats, and authentication; API keys and secrets are stored only in OS secure storage.",
-            agentsDescription: "Manage your custom agents, the built-in Peony Agent, and external runtimes.",
+            agentsDescription: "Manage your custom agents, the built-in Peony agent, and external runtimes.",
             customAgents: (count) => `Custom agents (${count})`,
             defaultModel: "Default model",
             custom: "Custom",

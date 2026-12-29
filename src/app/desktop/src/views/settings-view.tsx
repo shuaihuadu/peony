@@ -1350,7 +1350,7 @@ export function SettingsView({ service }: { service: LocalService }) {
                                                         color: "var(--text-muted)",
                                                     }}
                                                 >
-                                                    Peony AI
+                                                    Peony
                                                 </span>
                                             </div>
                                         </div>

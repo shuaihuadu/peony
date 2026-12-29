@@ -121,10 +121,10 @@ export function App() {
           <button
             className="rail-brand"
             type="button"
-            title="Peony AI"
+            title="Peony"
             onClick={() => setActiveView("home")}
           >
-            <img src="./logo.svg" alt="Peony AI" width="32" height="32" />
+            <img src="./logo.svg" alt="Peony" width="32" height="32" />
           </button>
         </div>
 

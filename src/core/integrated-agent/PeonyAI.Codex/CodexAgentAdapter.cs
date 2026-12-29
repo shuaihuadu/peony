@@ -140,7 +140,7 @@ public sealed class CodexAgentAdapter(
 
                 _ = await rpcClient.SendRequestAsync(
                     "initialize",
-                    new { clientInfo = new { name = "PeonyAI", version = "0.1.0" } },
+                    new { clientInfo = new { name = "Peony", version = "0.1.0" } },
                     cancellationToken).ConfigureAwait(false);
 
                 string? threadId = request.ExternalSessionId;

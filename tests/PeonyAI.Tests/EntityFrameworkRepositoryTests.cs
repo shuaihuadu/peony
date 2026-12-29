@@ -170,7 +170,7 @@ public sealed class EntityFrameworkRepositoryTests
         bool deleted = await restarted.DeleteUserDefinedAsync("peony-agent", CancellationToken.None).ConfigureAwait(false);
 
         // Assert
-        Assert.AreEqual("Peony Agent", defaults.Name);
+        Assert.AreEqual("Peony", defaults.Name);
         StringAssert.Contains(defaults.Instructions, "## 工作原则\n\n");
         Assert.HasCount(0, defaults.SkillIds);
         Assert.AreEqual("peony-agent", defaults.Id);
@@ -1235,7 +1235,7 @@ public sealed class EntityFrameworkRepositoryTests
         IUserDefinedAgentRepository agents = provider.GetRequiredService<IUserDefinedAgentRepository>();
         UserDefinedAgent originalAgent = (await agents.ListUserDefinedAgentsAsync().ConfigureAwait(false)).Single();
         Assert.AreEqual("peony-agent", originalAgent.Id);
-        Assert.AreEqual("Peony Agent", originalAgent.Name);
+        Assert.AreEqual("Peony", originalAgent.Name);
         StringAssert.Contains(originalAgent.Instructions, "## 工作原则\n\n");
         UserDefinedAgent editedAgent = originalAgent with { Name = "我的 Peony", Instructions = "保留我的修改", ModelProviderId = "provider", ModelId = "model", SkillIds = ["alpha"] };
         editedAgent = await agents.UpsertUserDefinedAgentAsync(editedAgent).ConfigureAwait(false);

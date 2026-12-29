@@ -373,8 +373,8 @@ public sealed class AcpAgentAdapter : IAgentAdapter
                         },
                         clientInfo = new
                         {
-                            name = "peonyai",
-                            title = "Peony AI",
+                            name = "peony",
+                            title = "Peony",
                             version = "0.1.0",
                         },
                     }).ConfigureAwait(false);
