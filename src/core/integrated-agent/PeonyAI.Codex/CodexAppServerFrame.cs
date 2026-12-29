@@ -1,0 +1,14 @@
+// Copyright (c) ShuaiHua Du. All rights reserved.
+
+namespace PeonyAI.Codex;
+
+/// <summary>
+/// 表示从 Codex 协议流中解析出的一条消息内容。
+/// </summary>
+/// <param name="Events">获取转换后的统一执行事件列表，供界面展示对话和进度。</param>
+/// <param name="ThreadId">获取 Codex 返回的新对话线程编号；本条消息不包含时为 <see langword="null"/>。</param>
+/// <param name="PendingApproval">获取需要用户确认的操作请求；本条消息无需确认时为 <see langword="null"/>。</param>
+public sealed record CodexAppServerFrame(
+    IReadOnlyList<AgentRunEvent> Events,
+    string? ThreadId,
+    CodexApprovalPrompt? PendingApproval);

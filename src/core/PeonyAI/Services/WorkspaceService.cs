@@ -28,32 +28,33 @@ public sealed class WorkspaceService(IProfileRepository profiles, IFolderReposit
     }
 
     /// <inheritdoc cref="IProfileRepository.ListProfilesAsync" />
-    public Task<IReadOnlyList<UserProfile>> ListProfilesAsync(CancellationToken ct) => profiles.ListProfilesAsync(ct);
+    public Task<IReadOnlyList<UserProfile>> ListProfilesAsync(CancellationToken cancellationToken = default) =>
+        profiles.ListProfilesAsync(cancellationToken);
 
     /// <summary>
-    /// 保存用户身份。
+    /// 保存用户身份信息。
     /// </summary>
-    /// <param name="id">身份标识。</param>
+    /// <param name="id">身份编号。</param>
     /// <param name="profile">身份信息。</param>
-    /// <param name="ct">取消令牌。</param>
-    /// <returns>保存后的身份。</returns>
-    /// <remarks>设为当前使用的身份时，会一并停用其他正在使用的身份；保存未启用的身份不影响其他身份。</remarks>
-    public async Task<UserProfile> UpdateProfileAsync(string id, UserProfile profile, CancellationToken ct)
+    /// <param name="cancellationToken">取消令牌。</param>
+    /// <returns>保存后的身份信息。</returns>
+    /// <remarks>把这个身份设为当前使用时，会自动停用其他正在使用的身份；保存未启用的身份不会影响当前使用的身份。</remarks>
+    public async Task<UserProfile> UpdateProfileAsync(string id, UserProfile profile, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(profile);
-        await this._profileUpdateLock.WaitAsync(ct).ConfigureAwait(false);
+        await this._profileUpdateLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             UserProfile updated = profile with { Id = id, UpdatedAt = DateTimeOffset.UtcNow };
             List<UserProfile> changes = [];
             if (updated.IsActive)
             {
-                IReadOnlyList<UserProfile> existing = await profiles.ListProfilesAsync(ct).ConfigureAwait(false);
+                IReadOnlyList<UserProfile> existing = await profiles.ListProfilesAsync(cancellationToken).ConfigureAwait(false);
                 changes.AddRange(existing.Where(item => item.IsActive && item.Id != id).Select(item => item with { IsActive = false }));
             }
 
             changes.Add(updated);
-            IReadOnlyList<UserProfile> saved = await profiles.UpsertProfilesAsync(changes, ct).ConfigureAwait(false);
+            IReadOnlyList<UserProfile> saved = await profiles.UpsertProfilesAsync(changes, cancellationToken).ConfigureAwait(false);
             logger.LogInformation("Profile {ProfileId} was saved; active: {IsActive}.", id, updated.IsActive);
             return saved[^1];
         }
@@ -64,14 +65,14 @@ public sealed class WorkspaceService(IProfileRepository profiles, IFolderReposit
     }
 
     /// <summary>
-    /// 查找仍可用的默认工作空间目录。
+    /// 查找当前仍可正常访问的默认工作空间文件夹。
     /// </summary>
-    /// <param name="ct">取消令牌。</param>
-    /// <returns>可用的默认目录；未设置、设置无法读取或目录已不可用时返回 <see langword="null"/>。</returns>
-    /// <remarks>原目录记录不可用但设置中的路径仍存在时，会按路径重新登记目录。</remarks>
-    public async Task<FolderInfo?> GetDefaultWorkspaceAsync(CancellationToken ct)
+    /// <param name="cancellationToken">取消令牌。</param>
+    /// <returns>可用的默认文件夹；未设置、设置损坏或文件夹已被删除时返回 <see langword="null"/>。</returns>
+    /// <remarks>如果数据库里的原记录已被删除，但设置里保存的本地路径仍存在，会自动重新登记该文件夹。</remarks>
+    public async Task<FolderInfo?> GetDefaultWorkspaceAsync(CancellationToken cancellationToken = default)
     {
-        string? raw = await settings.GetSettingAsync("default_workspace", ct).ConfigureAwait(false);
+        string? raw = await settings.GetSettingAsync("default_workspace", cancellationToken).ConfigureAwait(false);
         if (string.IsNullOrWhiteSpace(raw))
         {
             return null;
@@ -91,7 +92,7 @@ public sealed class WorkspaceService(IProfileRepository profiles, IFolderReposit
                 : null;
             if (Guid.TryParse(folderIdStr, out Guid folderId))
             {
-                FolderInfo? folder = await folders.GetFolderAsync(folderId, ct).ConfigureAwait(false);
+                FolderInfo? folder = await folders.GetFolderAsync(folderId, cancellationToken).ConfigureAwait(false);
                 if (folder is not null && Directory.Exists(folder.Path))
                 {
                     return folder;
@@ -103,7 +104,7 @@ public sealed class WorkspaceService(IProfileRepository profiles, IFolderReposit
                 : null;
             if (!string.IsNullOrWhiteSpace(savedPath) && Directory.Exists(savedPath))
             {
-                return await this.SaveFolderAsync(savedPath, null, ct).ConfigureAwait(false);
+                return await this.SaveFolderAsync(savedPath, null, cancellationToken).ConfigureAwait(false);
             }
         }
         catch (JsonException)
@@ -115,17 +116,17 @@ public sealed class WorkspaceService(IProfileRepository profiles, IFolderReposit
     }
 
     /// <summary>
-    /// 保存或清除默认工作空间。
+    /// 设置或清除默认工作空间文件夹。
     /// </summary>
-    /// <param name="path">现有目录的路径；为空或仅含空白时清除默认设置。</param>
-    /// <param name="ct">取消令牌。</param>
-    /// <returns>设置成功时返回目录，清除成功时不返回目录，目录不存在时返回失败原因。</returns>
-    /// <remarks>先登记目录，再保存默认设置。保存设置失败时，已登记的目录不会撤销。</remarks>
-    public async Task<OperationResult<FolderInfo>> SetDefaultWorkspaceAsync(string? path, CancellationToken ct)
+    /// <param name="path">本机已有文件夹路径；为空或仅含空白时会清除默认设置。</param>
+    /// <param name="cancellationToken">取消令牌。</param>
+    /// <returns>设置成功时返回文件夹信息，清除成功时不返回文件夹，路径不存在时返回失败原因。</returns>
+    /// <remarks>会先登记文件夹再保存默认设置；如果后一步保存失败，前面已登记的文件夹记录不会被撤销。</remarks>
+    public async Task<OperationResult<FolderInfo>> SetDefaultWorkspaceAsync(string? path, CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(path))
         {
-            await settings.SetSettingAsync("default_workspace", "{}", ct).ConfigureAwait(false);
+            await settings.SetSettingAsync("default_workspace", "{}", cancellationToken).ConfigureAwait(false);
             logger.LogInformation("The default workspace was cleared.");
             return new(null);
         }
@@ -136,22 +137,25 @@ public sealed class WorkspaceService(IProfileRepository profiles, IFolderReposit
             return new(null, PeonyErrors.DirectoryNotFound);
         }
 
-        FolderInfo folder = await this.SaveFolderAsync(fullPath, null, ct).ConfigureAwait(false);
+        FolderInfo folder = await this.SaveFolderAsync(fullPath, null, cancellationToken).ConfigureAwait(false);
         string payload = JsonSerializer.Serialize(new { folderId = folder.Id.ToString("D"), path = folder.Path });
-        await settings.SetSettingAsync("default_workspace", payload, ct).ConfigureAwait(false);
+        await settings.SetSettingAsync("default_workspace", payload, cancellationToken).ConfigureAwait(false);
         logger.LogInformation("Folder {FolderId} was set as the default workspace.", folder.Id);
         return new(folder);
     }
 
     /// <inheritdoc cref="IFolderRepository.ListFoldersAsync" />
-    public Task<IReadOnlyList<FolderInfo>> ListFoldersAsync(CancellationToken ct) => folders.ListFoldersAsync(ct);
+    public Task<IReadOnlyList<FolderInfo>> ListFoldersAsync(CancellationToken cancellationToken = default) =>
+        folders.ListFoldersAsync(cancellationToken);
 
-    /// <summary>注册现有目录。</summary>
-    /// <param name="path">目录路径。</param>
-    /// <param name="name">显示名称。</param>
-    /// <param name="ct">取消令牌。</param>
-    /// <returns>保存后的目录或失败原因。</returns>
-    public async Task<OperationResult<FolderInfo>> CreateFolderAsync(string path, string? name, CancellationToken ct)
+    /// <summary>
+    /// 登记一个本机已存在的文件夹。
+    /// </summary>
+    /// <param name="path">文件夹路径。</param>
+    /// <param name="name">显示名称；未填写时默认使用文件夹本身的名称。</param>
+    /// <param name="cancellationToken">取消令牌。</param>
+    /// <returns>登记成功返回文件夹信息，文件夹不存在时返回失败原因。</returns>
+    public async Task<OperationResult<FolderInfo>> CreateFolderAsync(string path, string? name, CancellationToken cancellationToken = default)
     {
         string fullPath = Path.GetFullPath(path);
         if (!Directory.Exists(fullPath))
@@ -159,27 +163,30 @@ public sealed class WorkspaceService(IProfileRepository profiles, IFolderReposit
             return new(null, PeonyErrors.DirectoryNotFound);
         }
 
-        return new(await this.SaveFolderAsync(fullPath, name, ct).ConfigureAwait(false));
+        return new(await this.SaveFolderAsync(fullPath, name, cancellationToken).ConfigureAwait(false));
     }
 
-    private Task<FolderInfo> SaveFolderAsync(string path, string? name, CancellationToken ct)
+    private Task<FolderInfo> SaveFolderAsync(string path, string? name, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
         string fullPath = Path.GetFullPath(path);
         string displayName = string.IsNullOrWhiteSpace(name) ? Path.GetFileName(Path.TrimEndingDirectorySeparator(fullPath)) : name.Trim();
-        return folders.UpsertFolderAsync(fullPath, string.IsNullOrWhiteSpace(displayName) ? fullPath : displayName, ct);
+        return folders.UpsertFolderAsync(fullPath, string.IsNullOrWhiteSpace(displayName) ? fullPath : displayName, cancellationToken);
     }
 
     /// <inheritdoc cref="IFolderRepository.DeleteFolderAsync" />
-    public Task<bool> DeleteFolderAsync(Guid id, CancellationToken ct) => folders.DeleteFolderAsync(id, ct);
+    public Task<bool> DeleteFolderAsync(Guid id, CancellationToken cancellationToken = default) =>
+        folders.DeleteFolderAsync(id, cancellationToken);
 
-    /// <summary>列出目录顶层文件。</summary>
-    /// <param name="id">目录标识。</param>
-    /// <param name="ct">取消令牌。</param>
-    /// <returns>最多 200 个按名称排序的文件；目录不存在时为 null。</returns>
-    public async Task<IReadOnlyList<string>?> ListFilesAsync(Guid id, CancellationToken ct)
+    /// <summary>
+    /// 列出指定文件夹第一层的文件名（不包含子文件夹中的文件）。
+    /// </summary>
+    /// <param name="id">文件夹编号。</param>
+    /// <param name="cancellationToken">取消令牌。</param>
+    /// <returns>按名称排序、最多 200 个文件名；文件夹不存在或已被移除时返回 <see langword="null"/>。</returns>
+    public async Task<IReadOnlyList<string>?> ListFilesAsync(Guid id, CancellationToken cancellationToken = default)
     {
-        FolderInfo? folder = await folders.GetFolderAsync(id, ct).ConfigureAwait(false);
+        FolderInfo? folder = await folders.GetFolderAsync(id, cancellationToken).ConfigureAwait(false);
         if (folder is null || !Directory.Exists(folder.Path))
         {
             return null;
@@ -192,6 +199,8 @@ public sealed class WorkspaceService(IProfileRepository profiles, IFolderReposit
             .ToList();
     }
 
-    /// <summary>释放身份更新的同步资源。</summary>
+    /// <summary>
+    /// 释放身份更新所使用的并发锁资源。
+    /// </summary>
     public void Dispose() => this._profileUpdateLock.Dispose();
 }

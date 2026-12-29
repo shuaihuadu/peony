@@ -1291,6 +1291,7 @@ public sealed class EntityFrameworkRepositoryTests
     [TestMethod]
     public async Task MigrationExecutor_RunsContributorsAfterMigrationInRegistrationOrderAsync()
     {
+        // Arrange
         List<string> calls = [];
         DatabaseMigrationResult expected = new() { TotalAppliedInDatabase = 2 };
         DelegateDatabaseMigrator migrator = new(token =>
@@ -1310,8 +1311,10 @@ public sealed class EntityFrameworkRepositoryTests
         });
         DatabaseMigrationExecutor executor = new(migrator, [first, second]);
 
+        // Act
         DatabaseMigrationResult actual = await executor.MigrateAsync().ConfigureAwait(false);
 
+        // Assert
         Assert.AreSame(expected, actual);
         CollectionAssert.AreEqual(new[] { "migration", "first", "second" }, calls);
     }
@@ -1321,6 +1324,7 @@ public sealed class EntityFrameworkRepositoryTests
     [DataRow(false)]
     public async Task MigrationExecutor_PropagatesFailureAndStopsFollowingContributorsAsync(bool migrationFails)
     {
+        // Arrange
         List<string> calls = [];
         InvalidOperationException failure = new("test failure");
         DelegateDatabaseMigrator migrator = new(token =>
@@ -1340,8 +1344,10 @@ public sealed class EntityFrameworkRepositoryTests
         });
         DatabaseMigrationExecutor executor = new(migrator, [first, second]);
 
+        // Act
         InvalidOperationException actual = await Assert.ThrowsAsync<InvalidOperationException>(() => executor.MigrateAsync()).ConfigureAwait(false);
 
+        // Assert
         Assert.AreSame(failure, actual);
         CollectionAssert.AreEqual(migrationFails ? new[] { "migration" } : new[] { "migration", "first" }, calls);
     }
@@ -1352,6 +1358,7 @@ public sealed class EntityFrameworkRepositoryTests
     [DataRow(2)]
     public async Task MigrationExecutor_PropagatesCancellationAtEachStageAsync(int canceledStage)
     {
+        // Arrange
         using CancellationTokenSource cancellation = new();
         List<string> calls = [];
         DelegateDatabaseMigrator migrator = new(token =>
@@ -1385,8 +1392,10 @@ public sealed class EntityFrameworkRepositoryTests
         });
         DatabaseMigrationExecutor executor = new(migrator, [first, second]);
 
+        // Act
         OperationCanceledException actual = await Assert.ThrowsAsync<OperationCanceledException>(() => executor.MigrateAsync(cancellation.Token)).ConfigureAwait(false);
 
+        // Assert
         Assert.AreEqual(cancellation.Token, actual.CancellationToken);
         CollectionAssert.AreEqual(new[] { "migration", "first", "second" }.Take(canceledStage + 1).ToArray(), calls);
     }

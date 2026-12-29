@@ -3,9 +3,17 @@
 namespace PeonyAI.Antigravity;
 
 /// <summary>
-/// Google Antigravity 本机智能体运行时适配器，通过官方 <c>agy acp</c> 协议提供流式对话、工具调用与双向权限审批。
+/// 接入本机 Google Antigravity 智能体的适配器，通过 <c>agy acp</c> 命令支持流式对话、工具调用和权限确认。
 /// </summary>
-public sealed class AntigravityAgentAdapter : IAgentAdapter
+/// <param name="processRunner">用来启动和检查本机命令行程序的工具。</param>
+/// <param name="jsonRpcClientFactory">用来与命令行子进程收发 JSON-RPC 消息的工厂。</param>
+/// <param name="approvalPolicy">决定文件修改或命令执行前是否需要用户确认的规则。</param>
+/// <param name="fileGuard">限制文件只在绑定文件夹内读写，并在改动前自动备份的保护服务。</param>
+public sealed class AntigravityAgentAdapter(
+    IExternalProcessRunner processRunner,
+    IStdioJsonRpcClientFactory jsonRpcClientFactory,
+    IApprovalPolicy approvalPolicy,
+    IWorkspaceFileGuard fileGuard) : IAgentAdapter
 {
     private static readonly AgentDescriptor descriptorInstance = new(
         "antigravity",
@@ -15,33 +23,16 @@ public sealed class AntigravityAgentAdapter : IAgentAdapter
         "#0284c7",
         new AgentCapabilities(true, true, true, false));
 
-    private readonly IExternalProcessRunner _processRunner;
-    private readonly AcpAgentAdapter _acpAdapter;
+    private static readonly AcpAgentOptions agentOptions = new(
+        Id: descriptorInstance.Id,
+        Name: descriptorInstance.DisplayName,
+        Description: descriptorInstance.Description,
+        AccentColor: descriptorInstance.AccentColor,
+        Command: "agy",
+        Arguments: ["acp"]);
 
-    /// <summary>
-    /// 初始化 <see cref="AntigravityAgentAdapter"/> 实例。
-    /// </summary>
-    /// <param name="processRunner">外部进程运行器。</param>
-    /// <param name="jsonRpcClientFactory">Stdio JSON-RPC 客户端工厂。</param>
-    /// <param name="approvalPolicy">统一审批决策策略。</param>
-    /// <param name="fileGuard">工作区文件边界保护与备份服务。</param>
-    public AntigravityAgentAdapter(
-        IExternalProcessRunner processRunner,
-        IStdioJsonRpcClientFactory jsonRpcClientFactory,
-        IApprovalPolicy approvalPolicy,
-        IWorkspaceFileGuard fileGuard)
-    {
-        ArgumentNullException.ThrowIfNull(processRunner);
-        this._processRunner = processRunner;
-        AcpAgentOptions options = new(
-            Id: descriptorInstance.Id,
-            Name: descriptorInstance.DisplayName,
-            Description: descriptorInstance.Description,
-            AccentColor: descriptorInstance.AccentColor,
-            Command: "agy",
-            Arguments: ["acp"]);
-        this._acpAdapter = new AcpAgentAdapter(processRunner, jsonRpcClientFactory, approvalPolicy, fileGuard, options);
-    }
+    private readonly IExternalProcessRunner _processRunner = processRunner ?? throw new ArgumentNullException(nameof(processRunner));
+    private readonly AcpAgentAdapter _acpAdapter = new(processRunner, jsonRpcClientFactory, approvalPolicy, fileGuard, agentOptions);
 
     /// <inheritdoc />
     public AgentDescriptor Descriptor => descriptorInstance;

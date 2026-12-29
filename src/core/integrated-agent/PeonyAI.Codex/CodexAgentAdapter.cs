@@ -434,22 +434,3 @@ public sealed class CodexAgentAdapter(
     private static string? ReadString(JsonElement source, string name) => source.ValueKind == JsonValueKind.Object
         && source.TryGetProperty(name, out JsonElement value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
 }
-
-/// <summary>
-/// 表示从 <c>codex app-server</c> 收到的一次服务端审批提示。
-/// </summary>
-/// <param name="JsonRpcId">获取原始 JSON-RPC 请求标识。</param>
-/// <param name="Title">获取确认卡片标题。</param>
-/// <param name="Preview">获取操作预览内容。</param>
-public sealed record CodexApprovalPrompt(object JsonRpcId, string Title, string Preview);
-
-/// <summary>
-/// 表示解析后的单条 <c>codex app-server</c> 消息帧。
-/// </summary>
-/// <param name="Events">获取映射出的统一事件列表。</param>
-/// <param name="ThreadId">获取新绑定的线程标识。</param>
-/// <param name="PendingApproval">获取需要响应的审批请求。</param>
-public sealed record CodexAppServerFrame(
-    IReadOnlyList<AgentRunEvent> Events,
-    string? ThreadId,
-    CodexApprovalPrompt? PendingApproval);

@@ -469,9 +469,13 @@ public sealed class WebApiIntegrationTests
     [DataRow("""{"prompt":"Hello","executionMode":"AutoHandle"}""")]
     public async Task FolderlessChat_RejectsWorkspaceRequestsBeforeCreatingTaskAsync(string body)
     {
+        // Arrange
         using StringContent request = new(body, Encoding.UTF8, "application/json");
+
+        // Act
         using HttpResponseMessage response = await this._client.PostAsync("/api/tasks", request).ConfigureAwait(false);
 
+        // Assert
         Assert.AreEqual(HttpStatusCode.BadRequest, response.StatusCode);
         using JsonDocument problem = JsonDocument.Parse(await response.Content.ReadAsStringAsync().ConfigureAwait(false));
         Assert.AreEqual("task.workspace_required", problem.RootElement.GetProperty("code").GetString());

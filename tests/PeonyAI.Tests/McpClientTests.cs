@@ -72,6 +72,7 @@ public sealed class McpClientTests
     [TestMethod]
     public async Task Probe_ConnectsToLocalHttpAndReleasesLegacySseStreamAsync()
     {
+        // Arrange
         using WireServer server = new();
         Channel<string> replies = Channel.CreateUnbounded<string>();
         TaskCompletionSource disconnected = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -115,6 +116,7 @@ public sealed class McpClientTests
         McpClientManager manager = new(new ClientFactory(handler));
         string address = app.Urls.Single();
 
+        // Act & Assert
         foreach (string path in new[] { "/stream", "/legacy" })
         {
             McpTestResult result = await manager.TestServerAsync(CreateDefinition() with { Endpoint = address + path }).ConfigureAwait(false);
@@ -128,6 +130,7 @@ public sealed class McpClientTests
     [TestMethod]
     public async Task Probe_DiscoversLocalStdioToolsAndReapsProcessAsync()
     {
+        // Arrange
         DirectoryInfo directory = Directory.CreateTempSubdirectory("peonyai-mcp-");
         string source = Path.Combine(directory.FullName, "Server.cs");
         try
@@ -157,12 +160,15 @@ public sealed class McpClientTests
                 """).ConfigureAwait(false);
             using WireServer server = new();
             McpClientManager manager = new(new ClientFactory(server));
+
+            // Act
             McpTestResult result = await manager.TestServerAsync(CreateDefinition() with
             {
                 TransportType = McpTransportType.Stdio,
                 Endpoint = $"dotnet run --no-launch-profile --file \"{source}\"",
             }).ConfigureAwait(false);
 
+            // Assert
             Assert.IsTrue(result.Success, result.Message);
             string tool = result.ToolNames.Single();
             Assert.StartsWith("pid_", tool);

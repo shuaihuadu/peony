@@ -24,26 +24,27 @@ public sealed class McpService(IMcpServerRepository store, McpClientManager mana
     }
 
     /// <inheritdoc cref="IMcpServerRepository.ListMcpServersAsync" />
-    public Task<IReadOnlyList<McpServerDefinition>> ListAsync(CancellationToken ct) => store.ListMcpServersAsync(ct);
+    public Task<IReadOnlyList<McpServerDefinition>> ListAsync(CancellationToken cancellationToken = default) =>
+        store.ListMcpServersAsync(cancellationToken);
 
     /// <summary>
-    /// 保存 MCP 服务配置，不测试连接。
+    /// 保存 MCP 服务配置，保存时不会主动发起连接测试。
     /// </summary>
-    /// <param name="server">服务配置；没有提供标识时生成新标识。</param>
-    /// <param name="ct">取消令牌。</param>
-    /// <returns>保存后的配置。</returns>
-    public Task<McpServerDefinition> SaveAsync(McpServerDefinition server, CancellationToken ct)
+    /// <param name="server">服务配置；未填写编号时会自动生成新编号。</param>
+    /// <param name="cancellationToken">取消令牌。</param>
+    /// <returns>保存后的服务配置。</returns>
+    public Task<McpServerDefinition> SaveAsync(McpServerDefinition server, CancellationToken cancellationToken = default)
     {
         McpServerDefinition normalized = string.IsNullOrWhiteSpace(server.Id)
             ? server with { Id = $"mcp-{Guid.CreateVersion7():N}", CreatedAt = DateTimeOffset.UtcNow }
             : server;
-        return this.SaveConfigurationAsync(normalized, ct);
+        return this.SaveConfigurationAsync(normalized, cancellationToken);
     }
 
     /// <inheritdoc cref="IMcpServerRepository.DeleteMcpServerAsync" />
-    public async Task<bool> DeleteAsync(string id, CancellationToken ct)
+    public async Task<bool> DeleteAsync(string id, CancellationToken cancellationToken = default)
     {
-        bool deleted = await store.DeleteMcpServerAsync(id, ct).ConfigureAwait(false);
+        bool deleted = await store.DeleteMcpServerAsync(id, cancellationToken).ConfigureAwait(false);
         if (deleted)
         {
             logger.LogInformation("MCP server {ServerId} configuration was deleted.", id);
@@ -53,16 +54,16 @@ public sealed class McpService(IMcpServerRepository store, McpClientManager mana
     }
 
     /// <summary>
-    /// 测试指定 MCP 服务的连接。
+    /// 测试指定 MCP 服务能否连通，并返回它提供的工具名称列表。
     /// </summary>
-    /// <param name="id">服务标识。</param>
-    /// <param name="ct">取消令牌。</param>
-    /// <returns>测试结果；配置不存在时为 null。</returns>
-    public async Task<McpTestResult?> TestAsync(string id, CancellationToken ct)
+    /// <param name="id">服务编号。</param>
+    /// <param name="cancellationToken">取消令牌。</param>
+    /// <returns>测试结果；找不到对应服务配置时返回 <see langword="null"/>。</returns>
+    public async Task<McpTestResult?> TestAsync(string id, CancellationToken cancellationToken = default)
     {
-        IReadOnlyList<McpServerDefinition> servers = await store.ListMcpServersAsync(ct).ConfigureAwait(false);
+        IReadOnlyList<McpServerDefinition> servers = await store.ListMcpServersAsync(cancellationToken).ConfigureAwait(false);
         McpServerDefinition? server = servers.FirstOrDefault(s => string.Equals(s.Id, id, StringComparison.OrdinalIgnoreCase));
-        return server is null ? null : await manager.TestServerAsync(server, ct).ConfigureAwait(false);
+        return server is null ? null : await manager.TestServerAsync(server, cancellationToken).ConfigureAwait(false);
     }
 
     private async Task<McpServerDefinition> SaveConfigurationAsync(McpServerDefinition server, CancellationToken cancellationToken = default)

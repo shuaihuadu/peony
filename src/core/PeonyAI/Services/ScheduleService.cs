@@ -24,16 +24,17 @@ public sealed class ScheduleService(IScheduleRepository store, ScheduleExecutor 
     }
 
     /// <inheritdoc cref="IScheduleRepository.ListSchedulesAsync" />
-    public Task<IReadOnlyList<ScheduleDefinition>> ListAsync(CancellationToken ct) => store.ListSchedulesAsync(ct);
+    public Task<IReadOnlyList<ScheduleDefinition>> ListAsync(CancellationToken cancellationToken = default) =>
+        store.ListSchedulesAsync(cancellationToken);
 
     /// <summary>
     /// 校验并保存定时计划。
     /// </summary>
     /// <param name="schedule">计划配置。</param>
-    /// <param name="ct">取消令牌。</param>
+    /// <param name="cancellationToken">取消令牌。</param>
     /// <returns>保存后的配置。</returns>
-    /// <remarks>没有提供时区时使用本机时区。无法识别的时区和无效的触发规则不会保存。</remarks>
-    public Task<ScheduleDefinition> SaveAsync(ScheduleDefinition schedule, CancellationToken ct)
+    /// <remarks>没有填写时区时默认使用当前电脑的时区；无法识别的时区或无效的触发规则会直接拒绝，不会保存。</remarks>
+    public Task<ScheduleDefinition> SaveAsync(ScheduleDefinition schedule, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(schedule);
         if (!IsValidTrigger(schedule.Trigger))
@@ -60,13 +61,13 @@ public sealed class ScheduleService(IScheduleRepository store, ScheduleExecutor 
             Id = string.IsNullOrWhiteSpace(schedule.Id) ? $"sch-{Guid.CreateVersion7():N}" : schedule.Id,
             TimeZoneId = timeZoneId,
         };
-        return this.SaveConfigurationAsync(normalized, ct);
+        return this.SaveConfigurationAsync(normalized, cancellationToken);
     }
 
     /// <inheritdoc cref="IScheduleRepository.DeleteScheduleAsync" />
-    public async Task<bool> DeleteAsync(string id, CancellationToken ct)
+    public async Task<bool> DeleteAsync(string id, CancellationToken cancellationToken = default)
     {
-        bool deleted = await store.DeleteScheduleAsync(id, ct).ConfigureAwait(false);
+        bool deleted = await store.DeleteScheduleAsync(id, cancellationToken).ConfigureAwait(false);
         if (deleted)
         {
             logger.LogInformation("Schedule {ScheduleId} configuration was deleted.", id);
@@ -76,23 +77,26 @@ public sealed class ScheduleService(IScheduleRepository store, ScheduleExecutor 
     }
 
     /// <summary>
-    /// 手动执行指定定时计划并等待结果。
+    /// 手动立即运行一次指定的定时计划，并等待它执行结束。
     /// </summary>
-    /// <param name="id">计划标识。</param>
-    /// <param name="ct">取消令牌。</param>
-    /// <returns>执行记录；计划不存在时为 null。</returns>
-    /// <remarks>停用计划只影响自动触发，不阻止手动执行。</remarks>
-    public async Task<ScheduleRunRecord?> RunAsync(string id, CancellationToken ct)
+    /// <param name="id">计划编号。</param>
+    /// <param name="cancellationToken">取消令牌。</param>
+    /// <returns>本次执行记录；找不到该计划时返回 <see langword="null"/>。</returns>
+    /// <remarks>已暂停的计划只是不再到点自动运行，仍然允许手动立即执行。</remarks>
+    public async Task<ScheduleRunRecord?> RunAsync(string id, CancellationToken cancellationToken = default)
     {
-        IReadOnlyList<ScheduleDefinition> schedules = await store.ListSchedulesAsync(ct).ConfigureAwait(false);
+        IReadOnlyList<ScheduleDefinition> schedules = await store.ListSchedulesAsync(cancellationToken).ConfigureAwait(false);
         ScheduleDefinition? target = schedules.FirstOrDefault(s => string.Equals(s.Id, id, StringComparison.OrdinalIgnoreCase));
-        return target is null ? null : await executor.ExecuteAsync(target, ct).ConfigureAwait(false);
+        return target is null ? null : await executor.ExecuteAsync(target, cancellationToken).ConfigureAwait(false);
     }
 
-    /// <summary>读取最近 50 条执行记录。</summary>
-    /// <param name="ct">取消令牌。</param>
-    /// <returns>执行记录列表。</returns>
-    public Task<IReadOnlyList<ScheduleRunRecord>> ListRunsAsync(CancellationToken ct) => store.ListScheduleRunsAsync(50, ct);
+    /// <summary>
+    /// 读取最近的 50 条定时任务执行记录。
+    /// </summary>
+    /// <param name="cancellationToken">取消令牌。</param>
+    /// <returns>按时间倒序排列的执行记录列表。</returns>
+    public Task<IReadOnlyList<ScheduleRunRecord>> ListRunsAsync(CancellationToken cancellationToken = default) =>
+        store.ListScheduleRunsAsync(50, cancellationToken);
 
     /// <inheritdoc cref="ScheduleExecutor.ListActiveRuns" />
     public IReadOnlyList<ScheduleRunRecord> ListActiveRuns() => executor.ListActiveRuns();

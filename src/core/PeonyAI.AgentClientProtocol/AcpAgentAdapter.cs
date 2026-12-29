@@ -3,8 +3,8 @@
 namespace PeonyAI.AgentClientProtocol;
 
 /// <summary>
-/// 通用 Agent Client Protocol（ACP v1）本机智能体运行时适配器，通过 Stdio JSON-RPC 2.0 驱动任意兼容 ACP 的 Coding Agent，
-/// 支持会话续跑、流式文本/步骤事件、双向权限审批以及受限工作目录文件读写回调。
+/// 通用外部智能体适配器，通过 Agent Client Protocol（ACP v1，基于命令行标准输入输出的 JSON-RPC 2.0 协议）驱动兼容的本机编程智能体，
+/// 支持继续上次会话、实时推送回复与步骤进度、操作前向用户确认权限，以及在绑定文件夹内安全读写文件。
 /// </summary>
 public sealed class AcpAgentAdapter : IAgentAdapter
 {
@@ -18,13 +18,13 @@ public sealed class AcpAgentAdapter : IAgentAdapter
     private readonly AgentDescriptor _descriptor;
 
     /// <summary>
-    /// 初始化 <see cref="AcpAgentAdapter"/> 实例。
+    /// 创建通用 ACP 智能体适配器。
     /// </summary>
-    /// <param name="processRunner">外部进程运行器。</param>
-    /// <param name="jsonRpcClientFactory">Stdio JSON-RPC 客户端工厂。</param>
-    /// <param name="approvalPolicy">统一审批决策策略。</param>
-    /// <param name="fileGuard">工作区文件边界保护与自动备份服务。</param>
-    /// <param name="options">可选的 ACP 运行时启动配置。</param>
+    /// <param name="processRunner">用来启动和检查本机命令行程序的工具。</param>
+    /// <param name="jsonRpcClientFactory">用来与子进程收发 JSON-RPC 协议消息的工厂。</param>
+    /// <param name="approvalPolicy">决定敏感操作前是否需要用户确认的规则。</param>
+    /// <param name="fileGuard">限制文件只在绑定文件夹内读写，并在修改前自动备份的保护服务。</param>
+    /// <param name="options">可选的启动配置；未传入时使用默认配置。</param>
     public AcpAgentAdapter(
         IExternalProcessRunner processRunner,
         IStdioJsonRpcClientFactory jsonRpcClientFactory,

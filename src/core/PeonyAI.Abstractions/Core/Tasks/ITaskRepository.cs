@@ -2,68 +2,80 @@
 
 namespace PeonyAI;
 
-/// <summary>任务记录仓储契约。</summary>
+/// <summary>
+/// 读写对话任务记录的数据存储接口。
+/// </summary>
 public interface ITaskRepository
 {
-    /// <summary>列出所有任务记录。</summary>
+    /// <summary>
+    /// 读取全部对话任务记录。
+    /// </summary>
     /// <param name="cancellationToken">取消令牌。</param>
     /// <returns>任务列表。</returns>
     Task<IReadOnlyList<TaskRecord>> ListTasksAsync(CancellationToken cancellationToken = default);
 
-    /// <summary>置顶任务优先，其余按更新时间和标识降序读取指定页。</summary>
-    /// <param name="pageNumber">从 1 开始的页码。</param>
-    /// <param name="pageSize">每页记录数。</param>
+    /// <summary>
+    /// 按页读取对话任务；置顶的对话排在最前，其余按最近更新时间倒序排列。
+    /// </summary>
+    /// <param name="pageNumber">当前页码，从 1 开始。</param>
+    /// <param name="pageSize">每页最多显示的条数。</param>
     /// <param name="cancellationToken">取消令牌。</param>
-    /// <returns>分页结果。</returns>
+    /// <returns>包含当前页数据和总数的分页结果。</returns>
     Task<PagedResult<TaskRecord>> ListTaskPageAsync(int pageNumber, int pageSize, CancellationToken cancellationToken = default);
 
-    /// <summary>按标识查询单个任务记录。</summary>
-    /// <param name="taskId">任务标识。</param>
+    /// <summary>
+    /// 按编号查询单条对话任务记录。
+    /// </summary>
+    /// <param name="taskId">任务编号。</param>
     /// <param name="cancellationToken">取消令牌。</param>
-    /// <returns>找到的任务记录，不存在时返回 <see langword="null"/>。</returns>
+    /// <returns>找到的任务记录；不存在时返回 <see langword="null"/>。</returns>
     Task<TaskRecord?> GetTaskAsync(Guid taskId, CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// 将任务移到置顶队列最前或取消置顶。
+    /// 将对话移到置顶队列最前，或取消置顶。
     /// </summary>
-    /// <param name="taskId">任务标识。</param>
-    /// <param name="pinned">为真时置顶，为假时取消置顶。</param>
+    /// <param name="taskId">任务编号。</param>
+    /// <param name="pinned">为 <see langword="true"/> 时置顶，为 <see langword="false"/> 时取消置顶。</param>
     /// <param name="cancellationToken">取消令牌。</param>
-    /// <returns>找到并更新任务时为真。</returns>
+    /// <returns>找到并更新成功返回 <see langword="true"/>，任务不存在时返回 <see langword="false"/>。</returns>
     Task<bool> SetTaskPinnedAsync(Guid taskId, bool pinned, CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// 更新任务标题，不改变最后活动时间。
+    /// 修改对话标题，不刷新它的最后活动时间。
     /// </summary>
-    /// <param name="taskId">任务标识。</param>
-    /// <param name="title">新标题。</param>
+    /// <param name="taskId">任务编号。</param>
+    /// <param name="title">新的对话标题。</param>
     /// <param name="cancellationToken">取消令牌。</param>
-    /// <returns>找到并更新任务时为真。</returns>
+    /// <returns>找到并更新成功返回 <see langword="true"/>，任务不存在时返回 <see langword="false"/>。</returns>
     Task<bool> RenameTaskAsync(Guid taskId, string title, CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// 删除任务主记录及数据库中关联的对话记录。
+    /// 删除对话主记录以及数据库中关联的事件、审批和文件改动记录。
     /// </summary>
-    /// <param name="taskId">任务标识。</param>
+    /// <param name="taskId">任务编号。</param>
     /// <param name="cancellationToken">取消令牌。</param>
-    /// <returns>找到并删除任务时为真。</returns>
+    /// <returns>找到并删除成功返回 <see langword="true"/>，任务不存在时返回 <see langword="false"/>。</returns>
     Task<bool> DeleteTaskAsync(Guid taskId, CancellationToken cancellationToken = default);
 
-    /// <summary>创建新任务记录。</summary>
-    /// <param name="folderId">所属文件夹标识。</param>
-    /// <param name="title">任务标题。</param>
-    /// <param name="agentId">目标智能体标识。</param>
-    /// <param name="executionMode">执行模式。</param>
-    /// <param name="status">初始状态。</param>
+    /// <summary>
+    /// 创建并保存一条新的对话任务记录。
+    /// </summary>
+    /// <param name="folderId">绑定的工作文件夹编号；不绑定文件夹时为 <see langword="null"/>。</param>
+    /// <param name="title">对话标题。</param>
+    /// <param name="agentId">执行本次对话的智能体编号。</param>
+    /// <param name="executionMode">协作模式（如仅分析建议、修改前询问、直接代办）。</param>
+    /// <param name="status">任务初始状态。</param>
     /// <param name="cancellationToken">取消令牌。</param>
-    /// <returns>创建后的任务记录。</returns>
+    /// <returns>创建并保存后的任务记录。</returns>
     Task<TaskRecord> CreateTaskAsync(Guid? folderId, string title, string agentId, AgentExecutionMode executionMode, string status, CancellationToken cancellationToken = default);
 
-    /// <summary>更新任务状态与可选外部会话标识。</summary>
-    /// <param name="taskId">任务标识。</param>
-    /// <param name="status">目标状态。</param>
-    /// <param name="externalSessionId">可选外部会话标识。</param>
+    /// <summary>
+    /// 更新任务的运行状态，并按需记录外部智能体返回的原生会话编号。
+    /// </summary>
+    /// <param name="taskId">任务编号。</param>
+    /// <param name="status">新的运行状态。</param>
+    /// <param name="externalSessionId">外部智能体的原生会话编号；不需要更新时传 <see langword="null"/>。</param>
     /// <param name="cancellationToken">取消令牌。</param>
-    /// <returns>异步任务。</returns>
+    /// <returns>保存任务。</returns>
     Task UpdateTaskStateAsync(Guid taskId, string status, string? externalSessionId = null, CancellationToken cancellationToken = default);
 }

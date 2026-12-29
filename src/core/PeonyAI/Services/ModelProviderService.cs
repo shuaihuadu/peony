@@ -30,22 +30,23 @@ public sealed class ModelProviderService(
     }
 
     /// <inheritdoc cref="IModelProviderRepository.ListModelProvidersAsync" />
-    public Task<IReadOnlyList<ModelProviderConfig>> ListAsync(CancellationToken ct) => store.ListModelProvidersAsync(ct);
+    public Task<IReadOnlyList<ModelProviderConfig>> ListAsync(CancellationToken cancellationToken = default) =>
+        store.ListModelProvidersAsync(cancellationToken);
 
     /// <summary>
     /// 保存模型提供方配置。
     /// </summary>
     /// <param name="config">模型配置。</param>
-    /// <param name="ct">取消令牌。</param>
+    /// <param name="cancellationToken">取消令牌。</param>
     /// <returns>保存后的配置。</returns>
-    /// <remarks>没有提供标识时生成新的标识；提供了已有标识时保存到对应配置。</remarks>
-    public Task<ModelProviderConfig> CreateAsync(ModelProviderConfig config, CancellationToken ct)
+    /// <remarks>未填写编号时会自动生成新编号；填写了已有编号时会更新对应的配置。</remarks>
+    public Task<ModelProviderConfig> CreateAsync(ModelProviderConfig config, CancellationToken cancellationToken = default)
     {
         ValidateForSave(config);
         ModelProviderConfig normalized = string.IsNullOrWhiteSpace(config.Id)
             ? config with { Id = $"provider-{Guid.CreateVersion7():N}" }
             : config;
-        return this.LogCreationAsync(store.UpsertModelProviderAsync(normalized, ct));
+        return this.LogCreationAsync(store.UpsertModelProviderAsync(normalized, cancellationToken));
     }
 
     private async Task<ModelProviderConfig> LogCreationAsync(Task<ModelProviderConfig> save)
@@ -56,21 +57,22 @@ public sealed class ModelProviderService(
     }
 
     /// <summary>
-    /// 更新模型提供方配置。
+    /// 更新指定的模型提供方配置。
     /// </summary>
-    /// <param name="id">模型提供方标识。</param>
-    /// <param name="config">模型配置。</param>
-    /// <param name="ct">取消令牌。</param>
+    /// <param name="id">模型提供方编号。</param>
+    /// <param name="config">新的模型配置。</param>
+    /// <param name="cancellationToken">取消令牌。</param>
     /// <returns>保存后的配置。</returns>
     /// <remarks>
-    /// 保存成功后使缓存的客户端失效。若认证方式、租户、客户端或订阅有变化，也清除旧的运行时凭据。
+    /// 保存后会清理旧的连接缓存，让新配置立即生效。如果认证方式、租户、客户端或订阅发生变更，也会一并清除旧的临时密钥，避免用错凭据。
     /// </remarks>
-    public async Task<ModelProviderConfig> UpdateAsync(string id, ModelProviderConfig config, CancellationToken ct)
+    public async Task<ModelProviderConfig> UpdateAsync(string id, ModelProviderConfig config, CancellationToken cancellationToken = default)
     {
         ValidateForSave(config);
-        IReadOnlyList<ModelProviderConfig> providers = await store.ListModelProvidersAsync(ct).ConfigureAwait(false);
+        IReadOnlyList<ModelProviderConfig> providers = await store.ListModelProvidersAsync(cancellationToken).ConfigureAwait(false);
         ModelProviderConfig? previous = providers.FirstOrDefault(provider => string.Equals(provider.Id, id, StringComparison.OrdinalIgnoreCase));
-        ModelProviderConfig saved = await store.UpsertModelProviderAsync(config with { Id = id }, ct).ConfigureAwait(false);
+        ModelProviderConfig saved = await store.UpsertModelProviderAsync(config with { Id = id }, cancellationToken).ConfigureAwait(false);
+        // 认证参数变更后清除内存中的旧密钥，防止继续复用原账号或原认证方式的凭据。
         bool resetCredentials = previous is not null && (previous.AuthenticationMethod != config.AuthenticationMethod
             || previous.TenantId != config.TenantId || previous.ClientId != config.ClientId || previous.SubscriptionId != config.SubscriptionId);
         if (resetCredentials)
@@ -92,14 +94,14 @@ public sealed class ModelProviderService(
     }
 
     /// <summary>
-    /// 删除模型提供方，成功后清除运行时凭据和客户端缓存。
+    /// 删除模型提供方，并在成功后清除它的内存密钥和连接缓存。
     /// </summary>
-    /// <param name="id">Provider 标识。</param>
-    /// <param name="ct">取消令牌。</param>
-    /// <returns>已删除时为 true；找不到配置时为 false。</returns>
-    public async Task<bool> DeleteAsync(string id, CancellationToken ct)
+    /// <param name="id">模型提供方编号。</param>
+    /// <param name="cancellationToken">取消令牌。</param>
+    /// <returns>删除成功返回 <see langword="true"/>；找不到该配置时返回 <see langword="false"/>。</returns>
+    public async Task<bool> DeleteAsync(string id, CancellationToken cancellationToken = default)
     {
-        if (!await store.DeleteModelProviderAsync(id, ct).ConfigureAwait(false))
+        if (!await store.DeleteModelProviderAsync(id, cancellationToken).ConfigureAwait(false))
         {
             return false;
         }
@@ -111,11 +113,11 @@ public sealed class ModelProviderService(
     }
 
     /// <summary>
-    /// 更新模型提供方的运行时凭据并使缓存的客户端失效。
+    /// 更新模型提供方的内存密钥，并清理旧的连接缓存。
     /// </summary>
-    /// <param name="id">模型提供方标识。</param>
-    /// <param name="secret">API Key 或客户端密钥；为空或仅含空白时清除运行时凭据。</param>
-    /// <returns>操作后是否存在运行时凭据。</returns>
+    /// <param name="id">模型提供方编号。</param>
+    /// <param name="secret">API Key 或客户端密钥；为空或仅含空白时会清除当前密钥。</param>
+    /// <returns>操作完成后该提供方是否已有可用密钥。</returns>
     public bool SetSecret(string id, string? secret)
     {
         secrets.SetSecret(id, secret);
@@ -126,14 +128,14 @@ public sealed class ModelProviderService(
     }
 
     /// <summary>
-    /// 测试模型连接。
+    /// 向模型发送一条简短消息，测试配置和凭据是否能正常连通。
     /// </summary>
-    /// <param name="id">Provider 标识。</param>
-    /// <param name="ct">取消令牌。</param>
-    /// <returns>连接结果；配置不存在时为 null。</returns>
-    public async Task<ModelConnectionTestResult?> TestAsync(string id, CancellationToken ct)
+    /// <param name="id">模型提供方编号。</param>
+    /// <param name="cancellationToken">取消令牌。</param>
+    /// <returns>测试结果；找不到该配置时返回 <see langword="null"/>。</returns>
+    public async Task<ModelConnectionTestResult?> TestAsync(string id, CancellationToken cancellationToken = default)
     {
-        IReadOnlyList<ModelProviderConfig> providers = await store.ListModelProvidersAsync(ct).ConfigureAwait(false);
+        IReadOnlyList<ModelProviderConfig> providers = await store.ListModelProvidersAsync(cancellationToken).ConfigureAwait(false);
         ModelProviderConfig? config = providers.FirstOrDefault(p => string.Equals(p.Id, id, StringComparison.OrdinalIgnoreCase));
         if (config is null)
         {
@@ -145,10 +147,10 @@ public sealed class ModelProviderService(
             using IChatClient client = factory.CreateClient(config);
             ChatResponse response = await client.GetResponseAsync(
                 [new ChatMessage(ChatRole.User, "Reply with OK.")],
-                new ChatOptions { MaxOutputTokens = 16 }, ct).ConfigureAwait(false);
+                new ChatOptions { MaxOutputTokens = 16 }, cancellationToken).ConfigureAwait(false);
             return new ModelConnectionTestResult(true, response.Text ?? "OK");
         }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             throw;
         }

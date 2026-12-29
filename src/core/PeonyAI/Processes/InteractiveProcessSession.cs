@@ -3,7 +3,7 @@
 namespace PeonyAI;
 
 /// <summary>
-/// 封装一个带 Stdio 双向通信、后台标准错误收集与进程树回收能力的交互式子进程会话。
+/// 管理一个可实时交互的本机子进程，支持收发消息、后台收集报错信息，并在结束或取消时一并清理衍生子进程。
 /// </summary>
 public sealed class InteractiveProcessSession : IInteractiveProcessSession
 {
@@ -14,11 +14,11 @@ public sealed class InteractiveProcessSession : IInteractiveProcessSession
     private bool _disposed;
 
     /// <summary>
-    /// 初始化 <see cref="InteractiveProcessSession"/> 类的新实例。
+    /// 创建交互式子进程会话，并开始在后台收集错误输出。
     /// </summary>
-    /// <param name="process">已启动的子进程。</param>
-    /// <param name="cancellationToken">关联的外部取消令牌。</param>
-    internal InteractiveProcessSession(Process process, CancellationToken cancellationToken)
+    /// <param name="process">已经启动的子进程。</param>
+    /// <param name="cancellationToken">取消令牌；触发取消时会立即终止子进程树。</param>
+    internal InteractiveProcessSession(Process process, CancellationToken cancellationToken = default)
     {
         this._process = process;
         this._stderrBuffer = new StringBuilder();

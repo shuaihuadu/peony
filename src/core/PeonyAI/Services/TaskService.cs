@@ -2,15 +2,17 @@
 
 namespace PeonyAI;
 
-/// <summary>任务执行、上下文编排和文件恢复服务。</summary>
-/// <param name="tasks">任务仓储。</param>
-/// <param name="folders">文件夹仓储。</param>
-/// <param name="profileRepository">用户身份仓储。</param>
-/// <param name="agentResolver">业务智能体解析服务。</param>
-/// <param name="changes">文件变更仓储。</param>
-/// <param name="coordinator">任务执行协调器。</param>
-/// <param name="fileGuard">文件恢复服务。</param>
-/// <param name="events">任务事件存储。</param>
+/// <summary>
+/// 负责对话任务的创建、追问、目录切换、成果预览与文件恢复。
+/// </summary>
+/// <param name="tasks">保存任务记录的存储。</param>
+/// <param name="folders">保存已登记文件夹的存储。</param>
+/// <param name="profileRepository">保存本地用户身份信息的存储。</param>
+/// <param name="agentResolver">按编号查找对应智能体和默认模型的服务。</param>
+/// <param name="changes">保存文件修改和备份记录的存储。</param>
+/// <param name="coordinator">负责启动、取消任务和推送实时事件的协调器。</param>
+/// <param name="fileGuard">负责校验文件路径安全与恢复备份文件的保护服务。</param>
+/// <param name="events">保存和回放任务过程事件的存储。</param>
 public sealed class TaskService(ITaskRepository tasks, IFolderRepository folders, IProfileRepository profileRepository, AgentResolver agentResolver, IFileChangeRepository changes, TaskExecutionCoordinator coordinator, IWorkspaceFileGuard fileGuard, ITaskEventStore events)
 {
     internal const string WorkspaceChanged = "TaskWorkspaceChangedEvent";
@@ -20,10 +22,11 @@ public sealed class TaskService(ITaskRepository tasks, IFolderRepository folders
     internal static bool IsWorkspaceMetadata(TaskEventRecord record) => record.EventType is WorkspaceChanged or FileChangeWorkspace;
 
     /// <inheritdoc cref="ITaskRepository.ListTasksAsync" />
-    public Task<IReadOnlyList<TaskRecord>> ListAsync(CancellationToken ct) => tasks.ListTasksAsync(ct);
+    public Task<IReadOnlyList<TaskRecord>> ListAsync(CancellationToken cancellationToken = default) =>
+        tasks.ListTasksAsync(cancellationToken);
 
     /// <inheritdoc cref="ITaskRepository.ListTaskPageAsync" />
-    public Task<PagedResult<TaskRecord>> ListPageAsync(int pageNumber, int pageSize, CancellationToken cancellationToken) =>
+    public Task<PagedResult<TaskRecord>> ListPageAsync(int pageNumber, int pageSize, CancellationToken cancellationToken = default) =>
         tasks.ListTaskPageAsync(pageNumber, pageSize, cancellationToken);
 
     /// <summary>
@@ -88,15 +91,15 @@ public sealed class TaskService(ITaskRepository tasks, IFolderRepository folders
     }
 
     /// <inheritdoc cref="ITaskRepository.GetTaskAsync" />
-    public async Task<TaskRecord?> GetAsync(Guid id, CancellationToken ct)
+    public async Task<TaskRecord?> GetAsync(Guid id, CancellationToken cancellationToken = default)
     {
-        TaskRecord? task = await tasks.GetTaskAsync(id, ct).ConfigureAwait(false);
+        TaskRecord? task = await tasks.GetTaskAsync(id, cancellationToken).ConfigureAwait(false);
         if (task is null)
         {
             return null;
         }
 
-        IReadOnlyList<TaskEventRecord> history = await events.ListTaskEventsAsync(id, cancellationToken: ct).ConfigureAwait(false);
+        IReadOnlyList<TaskEventRecord> history = await events.ListTaskEventsAsync(id, cancellationToken: cancellationToken).ConfigureAwait(false);
         TaskEventRecord? selection = history.LastOrDefault(static item => item.EventType == WorkspaceChanged);
         return task with
         {
@@ -162,15 +165,15 @@ public sealed class TaskService(ITaskRepository tasks, IFolderRepository folders
     /// <param name="modelProviderId">模型提供方标识；为 <see langword="null"/> 时使用智能体的默认设置。</param>
     /// <param name="modelId">模型标识；为 <see langword="null"/> 时使用智能体的默认设置。</param>
     /// <param name="contextFiles">附加给智能体的上下文文件；为 <see langword="null"/> 时不附加文件。</param>
-    /// <param name="ct">取消令牌。</param>
+    /// <param name="cancellationToken">取消令牌。</param>
     /// <returns>已创建的任务，不代表执行成功；找不到目录记录时返回缺失信息，不创建任务。</returns>
     /// <remarks>先保存任务，再准备执行。准备失败时，已保存的任务不会撤销。</remarks>
     public async Task<OperationResult<TaskRecord>> CreateAsync(
         Guid? folderId, string prompt, string? agentId, AgentExecutionMode executionMode,
-        string? modelProviderId, string? modelId, IReadOnlyList<string>? contextFiles, CancellationToken ct)
+        string? modelProviderId, string? modelId, IReadOnlyList<string>? contextFiles, CancellationToken cancellationToken = default)
     {
         FolderInfo? folder = folderId is Guid requestedFolderId
-            ? await folders.GetFolderAsync(requestedFolderId, ct).ConfigureAwait(false)
+            ? await folders.GetFolderAsync(requestedFolderId, cancellationToken).ConfigureAwait(false)
             : null;
         if (folderId is not null && folder is null)
         {
@@ -181,24 +184,24 @@ public sealed class TaskService(ITaskRepository tasks, IFolderRepository folders
         string title = prompt.Length > 32 ? prompt[..32] : prompt;
         if (folder is null)
         {
-            (IAgentAdapter? textAdapter, string? providerId, string? defaultTextModelId) = await agentResolver.ResolveAsync(selectedAgentId, ct).ConfigureAwait(false);
+            (IAgentAdapter? textAdapter, string? providerId, string? defaultTextModelId) = await agentResolver.ResolveAsync(selectedAgentId, cancellationToken).ConfigureAwait(false);
             if (textAdapter is not PeonyAgentAdapter peony || !SupportsTextChat(executionMode, contextFiles))
             {
                 return new(null, PeonyErrors.TaskWorkspaceRequired);
             }
 
-            TaskRecord chat = await tasks.CreateTaskAsync(null, title.Trim(), selectedAgentId, executionMode, "running", ct).ConfigureAwait(false);
+            TaskRecord chat = await tasks.CreateTaskAsync(null, title.Trim(), selectedAgentId, executionMode, "running", cancellationToken).ConfigureAwait(false);
             coordinator.StartTextChat(chat.Id, selectedAgentId, prompt, peony, modelProviderId ?? providerId, modelId ?? defaultTextModelId);
             return new(chat);
         }
 
-        TaskRecord task = await tasks.CreateTaskAsync(folder.Id, title.Trim(), selectedAgentId, executionMode, "running", ct).ConfigureAwait(false);
-        IReadOnlyList<UserProfile> profiles = await profileRepository.ListProfilesAsync(ct).ConfigureAwait(false);
+        TaskRecord task = await tasks.CreateTaskAsync(folder.Id, title.Trim(), selectedAgentId, executionMode, "running", cancellationToken).ConfigureAwait(false);
+        IReadOnlyList<UserProfile> profiles = await profileRepository.ListProfilesAsync(cancellationToken).ConfigureAwait(false);
         UserProfile? activeProfile = profiles.FirstOrDefault(static p => p.IsActive) ?? profiles.FirstOrDefault();
         string? profileContext = activeProfile is null
             ? null
             : $"{activeProfile.Name} ({activeProfile.Role}, tone={activeProfile.Tone}): {activeProfile.Bio}";
-        (IAgentAdapter? adapter, string? defaultProviderId, string? defaultModelId) = await agentResolver.ResolveAsync(selectedAgentId, ct).ConfigureAwait(false);
+        (IAgentAdapter? adapter, string? defaultProviderId, string? defaultModelId) = await agentResolver.ResolveAsync(selectedAgentId, cancellationToken).ConfigureAwait(false);
         AgentRunRequest runRequest = new(
             task.Id, folder.Path, prompt, executionMode,
             modelProviderId ?? defaultProviderId, modelId ?? defaultModelId,
@@ -210,14 +213,16 @@ public sealed class TaskService(ITaskRepository tasks, IFolderRepository folders
         return new(task);
     }
 
-    /// <summary>使用现有任务会话继续执行。</summary>
-    /// <param name="id">任务标识。</param>
-    /// <param name="prompt">新需求。</param>
-    /// <param name="contextFiles">上下文文件。</param>
-    /// <param name="ct">取消令牌。</param>
-    /// <returns>任务或缺失资源信息。</returns>
-    public Task<OperationResult<TaskRecord>> SendMessageAsync(Guid id, string prompt, IReadOnlyList<string>? contextFiles, CancellationToken ct) =>
-        this.SendMessageAsync(id, prompt, contextFiles, false, null, ct);
+    /// <summary>
+    /// 在已有对话中继续发送新消息。
+    /// </summary>
+    /// <param name="id">任务编号。</param>
+    /// <param name="prompt">用户输入的新消息。</param>
+    /// <param name="contextFiles">需要附带给智能体的文件列表。</param>
+    /// <param name="cancellationToken">取消令牌。</param>
+    /// <returns>继续执行后的任务信息，或任务不存在等失败原因。</returns>
+    public Task<OperationResult<TaskRecord>> SendMessageAsync(Guid id, string prompt, IReadOnlyList<string>? contextFiles, CancellationToken cancellationToken = default) =>
+        this.SendMessageAsync(id, prompt, contextFiles, false, null, cancellationToken);
 
     /// <summary>
     /// 仅在目录仍与发送方选择一致时，继续任务会话。
@@ -340,29 +345,35 @@ public sealed class TaskService(ITaskRepository tasks, IFolderRepository folders
         return new(true);
     }
 
-    /// <summary>取消运行中的任务。</summary>
-    /// <param name="id">任务标识。</param>
-    /// <returns>是否成功请求取消。</returns>
+    /// <summary>
+    /// 取消正在运行中的对话任务。
+    /// </summary>
+    /// <param name="id">任务编号。</param>
+    /// <returns>成功发出取消请求返回 <see langword="true"/>，任务未在运行则返回 <see langword="false"/>。</returns>
     public bool Cancel(Guid id) => coordinator.Cancel(id);
 
     /// <inheritdoc cref="TaskExecutionCoordinator.SubscribeAsync" />
-    public IAsyncEnumerable<TaskEventRecord> SubscribeAsync(Guid id, long afterSeq, CancellationToken ct) => coordinator.SubscribeAsync(id, afterSeq, ct);
+    public IAsyncEnumerable<TaskEventRecord> SubscribeAsync(Guid id, long afterSeq, CancellationToken cancellationToken = default) =>
+        coordinator.SubscribeAsync(id, afterSeq, cancellationToken);
 
     /// <inheritdoc cref="IFileChangeRepository.ListFileChangesAsync" />
-    public Task<IReadOnlyList<FileChangeRecord>> ListChangesAsync(Guid id, CancellationToken ct) => changes.ListFileChangesAsync(id, ct);
+    public Task<IReadOnlyList<FileChangeRecord>> ListChangesAsync(Guid id, CancellationToken cancellationToken = default) =>
+        changes.ListFileChangesAsync(id, cancellationToken);
 
-    /// <summary>从已保存的任务事件中列出成果。</summary>
-    /// <param name="id">任务标识。</param>
-    /// <param name="ct">取消令牌。</param>
-    /// <returns>成果列表；任务不存在时返回空引用。</returns>
-    public async Task<IReadOnlyList<ArtifactInfo>?> ListArtifactsAsync(Guid id, CancellationToken ct)
+    /// <summary>
+    /// 从已保存的任务记录中提取所有生成的成果文件列表。
+    /// </summary>
+    /// <param name="id">任务编号。</param>
+    /// <param name="cancellationToken">取消令牌。</param>
+    /// <returns>成果文件列表；任务不存在时返回 <see langword="null"/>。</returns>
+    public async Task<IReadOnlyList<ArtifactInfo>?> ListArtifactsAsync(Guid id, CancellationToken cancellationToken = default)
     {
-        if (await tasks.GetTaskAsync(id, ct).ConfigureAwait(false) is null)
+        if (await tasks.GetTaskAsync(id, cancellationToken).ConfigureAwait(false) is null)
         {
             return null;
         }
 
-        IReadOnlyList<TaskEventRecord> history = await events.ListTaskEventsAsync(id, cancellationToken: ct).ConfigureAwait(false);
+        IReadOnlyList<TaskEventRecord> history = await events.ListTaskEventsAsync(id, cancellationToken: cancellationToken).ConfigureAwait(false);
         return history
             .Where(record => record.EventType == nameof(ArtifactProducedEvent))
             .Select(record => JsonSerializer.Deserialize<AgentRunEvent>(record.PayloadJson, JsonDefaults.Web))
@@ -372,26 +383,26 @@ public sealed class TaskService(ITaskRepository tasks, IFolderRepository folders
     }
 
     /// <summary>
-    /// 在任务关联的目录中查找成果文件，并按需读取预览。
+    /// 在任务关联的文件夹中查找成果文件，并按需读取预览内容。
     /// </summary>
-    /// <param name="id">任务标识。</param>
-    /// <param name="artifactId">已记录的成果标识。</param>
-    /// <param name="preview">是否读取预览；为 <see langword="false"/> 时只返回符合访问条件的文件路径。</param>
-    /// <param name="ct">取消令牌。</param>
-    /// <returns>文件路径和可用的预览；找不到文件、路径不允许访问或读取文件失败时返回 <see langword="null"/>。</returns>
+    /// <param name="id">任务编号。</param>
+    /// <param name="artifactId">成果文件编号。</param>
+    /// <param name="preview">是否读取预览内容；为 <see langword="false"/> 时只返回校验通过的文件路径。</param>
+    /// <param name="cancellationToken">取消令牌。</param>
+    /// <returns>文件路径与预览内容；文件不存在、路径越界或读取失败时返回 <see langword="null"/>。</returns>
     /// <remarks>
-    /// 不跟随目录内的符号链接。只预览不超过 128 KiB 的 Markdown、纯文本和 CSV 文件，其他文件只返回路径。
-    /// CSV 最多预览 100 行；预览时遇到无法解析的行，则改为返回原始文本。
+    /// 为了防止越界访问，不会跟随文件夹内的符号链接。应用内只预览不超过 128 KiB 的 Markdown、纯文本和 CSV 文件，其他格式只返回路径交给系统默认应用打开。
+    /// CSV 最多预览 100 行；如果某行格式异常无法解析，则直接返回原始文本。
     /// </remarks>
-    public async Task<TaskArtifactContent?> GetArtifactContentAsync(Guid id, string artifactId, bool preview, CancellationToken ct)
+    public async Task<TaskArtifactContent?> GetArtifactContentAsync(Guid id, string artifactId, bool preview, CancellationToken cancellationToken = default)
     {
-        TaskRecord? task = await tasks.GetTaskAsync(id, ct).ConfigureAwait(false);
+        TaskRecord? task = await tasks.GetTaskAsync(id, cancellationToken).ConfigureAwait(false);
         if (task is null)
         {
             return null;
         }
 
-        IReadOnlyList<TaskEventRecord> history = await events.ListTaskEventsAsync(id, cancellationToken: ct).ConfigureAwait(false);
+        IReadOnlyList<TaskEventRecord> history = await events.ListTaskEventsAsync(id, cancellationToken: cancellationToken).ConfigureAwait(false);
         Guid? runFolderId = task.FolderId;
         Guid? artifactFolderId = null;
         ArtifactInfo? artifact = null;
@@ -410,7 +421,7 @@ public sealed class TaskService(ITaskRepository tasks, IFolderRepository folders
             }
         }
 
-        FolderInfo? folder = artifactFolderId is Guid folderId ? await folders.GetFolderAsync(folderId, ct).ConfigureAwait(false) : null;
+        FolderInfo? folder = artifactFolderId is Guid folderId ? await folders.GetFolderAsync(folderId, cancellationToken).ConfigureAwait(false) : null;
         if (artifact is null || folder is null)
         {
             return null;
@@ -444,7 +455,7 @@ public sealed class TaskService(ITaskRepository tasks, IFolderRepository folders
 
             byte[] buffer = new byte[MaxPreviewBytes + 1];
             await using FileStream stream = File.OpenRead(path);
-            int length = await stream.ReadAtLeastAsync(buffer, buffer.Length, throwOnEndOfStream: false, ct).ConfigureAwait(false);
+            int length = await stream.ReadAtLeastAsync(buffer, buffer.Length, throwOnEndOfStream: false, cancellationToken).ConfigureAwait(false);
             if (length > MaxPreviewBytes)
             {
                 return new(path);
@@ -464,7 +475,7 @@ public sealed class TaskService(ITaskRepository tasks, IFolderRepository folders
             {
                 while (!parser.EndOfData && rows.Count < 100)
                 {
-                    ct.ThrowIfCancellationRequested();
+                    cancellationToken.ThrowIfCancellationRequested();
                     rows.Add(parser.ReadFields() ?? []);
                 }
             }
@@ -481,21 +492,23 @@ public sealed class TaskService(ITaskRepository tasks, IFolderRepository folders
         }
     }
 
-    /// <summary>恢复任务产生的文件变更。</summary>
-    /// <param name="id">任务标识。</param>
-    /// <param name="changeId">指定变更，为 null 时恢复全部。</param>
-    /// <param name="ct">取消令牌。</param>
-    /// <returns>恢复数量或缺失资源信息。</returns>
-    public async Task<OperationResult<int>> RestoreAsync(Guid id, Guid? changeId, CancellationToken ct)
+    /// <summary>
+    /// 恢复任务执行期间产生的文件改动，将文件还原到修改或删除前的备份内容。
+    /// </summary>
+    /// <param name="id">任务编号。</param>
+    /// <param name="changeId">要恢复的单条改动编号；为 <see langword="null"/> 时一键恢复该任务下的全部未还原改动。</param>
+    /// <param name="cancellationToken">取消令牌。</param>
+    /// <returns>实际恢复的文件数量，或任务、文件夹缺失等失败原因。</returns>
+    public async Task<OperationResult<int>> RestoreAsync(Guid id, Guid? changeId, CancellationToken cancellationToken = default)
     {
-        using TaskExecutionCoordinator.TaskMutation mutation = await coordinator.EnterMutationAsync(id, ct).ConfigureAwait(false);
-        TaskRecord? task = await tasks.GetTaskAsync(id, ct).ConfigureAwait(false);
+        using TaskExecutionCoordinator.TaskMutation mutation = await coordinator.EnterMutationAsync(id, cancellationToken).ConfigureAwait(false);
+        TaskRecord? task = await tasks.GetTaskAsync(id, cancellationToken).ConfigureAwait(false);
         if (task is null)
         {
             return new(0, IsMissing: true);
         }
 
-        IReadOnlyList<TaskEventRecord> history = await events.ListTaskEventsAsync(id, cancellationToken: ct).ConfigureAwait(false);
+        IReadOnlyList<TaskEventRecord> history = await events.ListTaskEventsAsync(id, cancellationToken: cancellationToken).ConfigureAwait(false);
         if (task.FolderId is null && !history.Any(static item => ReadRunFolderId(item) is not null))
         {
             return new(0, PeonyErrors.TaskWorkspaceRequired);
@@ -508,7 +521,7 @@ public sealed class TaskService(ITaskRepository tasks, IFolderRepository folders
             owners.Add(payload.RootElement.GetProperty("changeId").GetGuid(), payload.RootElement.GetProperty("folderId").GetGuid());
         }
 
-        IReadOnlyList<FileChangeRecord> records = await changes.ListFileChangesAsync(id, ct).ConfigureAwait(false);
+        IReadOnlyList<FileChangeRecord> records = await changes.ListFileChangesAsync(id, cancellationToken).ConfigureAwait(false);
         List<(Guid ChangeId, Guid FolderId)> targets = [];
         foreach (FileChangeRecord record in records.Reverse().Where(record => !record.Restored && (changeId is null || record.Id == changeId)))
         {
@@ -524,7 +537,7 @@ public sealed class TaskService(ITaskRepository tasks, IFolderRepository folders
         Dictionary<Guid, string> roots = [];
         foreach (Guid folderId in targets.Select(static target => target.FolderId).Distinct())
         {
-            FolderInfo? folder = await folders.GetFolderAsync(folderId, ct).ConfigureAwait(false);
+            FolderInfo? folder = await folders.GetFolderAsync(folderId, cancellationToken).ConfigureAwait(false);
             if (folder is null)
             {
                 return new(0, PeonyErrors.FolderNotFound, true);
@@ -536,7 +549,7 @@ public sealed class TaskService(ITaskRepository tasks, IFolderRepository folders
         int restored = 0;
         foreach ((Guid targetId, Guid folderId) in targets)
         {
-            restored += await fileGuard.RestoreAsync(id, roots[folderId], targetId, ct).ConfigureAwait(false);
+            restored += await fileGuard.RestoreAsync(id, roots[folderId], targetId, cancellationToken).ConfigureAwait(false);
         }
 
         return new(restored);
