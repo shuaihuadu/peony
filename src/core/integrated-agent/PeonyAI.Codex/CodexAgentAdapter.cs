@@ -40,43 +40,32 @@ public sealed class CodexAgentAdapter(
     public async Task<IReadOnlyList<AgentRuntimeModelInfo>> ListRuntimeModelsAsync(CancellationToken cancellationToken = default)
     {
         using CancellationTokenSource timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeout.CancelAfter(TimeSpan.FromSeconds(10));
+        timeout.CancelAfter(TimeSpan.FromSeconds(20));
 
-        try
-        {
-            IInteractiveProcessSession session = processRunner.StartInteractive(
-                "codex",
-                ["app-server"],
-                Path.GetTempPath(),
-                null,
-                timeout.Token);
+        IInteractiveProcessSession session = processRunner.StartInteractive(
+            "codex",
+            ["app-server"],
+            Path.GetTempPath(),
+            null,
+            timeout.Token);
 
-            IStdioJsonRpcClient rpcClient = jsonRpcClientFactory.Create(
-                session,
-                onNotification: static _ => { },
-                onServerRequest: static _ => Task.CompletedTask);
+        IStdioJsonRpcClient rpcClient = jsonRpcClientFactory.Create(
+            session,
+            onNotification: static _ => { },
+            onServerRequest: static _ => Task.CompletedTask);
 
-            await using (rpcClient.ConfigureAwait(false))
-            {
-                rpcClient.StartReading(timeout.Token);
-                _ = await rpcClient.SendRequestAsync(
-                    "initialize",
-                    new { clientInfo = new { name = "Peony", version = "0.1.0" } },
-                    timeout.Token).ConfigureAwait(false);
-                JsonRpcMessage response = await rpcClient.SendRequestAsync(
-                    "model/list",
-                    new { },
-                    timeout.Token).ConfigureAwait(false);
-                return response.Result is JsonElement result ? ParseModelListResult(result) : [];
-            }
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        await using (rpcClient.ConfigureAwait(false))
         {
-            throw;
-        }
-        catch (Exception)
-        {
-            return [];
+            rpcClient.StartReading(timeout.Token);
+            _ = await rpcClient.SendRequestAsync(
+                "initialize",
+                new { clientInfo = new { name = "Peony", version = "0.1.0" } },
+                timeout.Token).ConfigureAwait(false);
+            JsonRpcMessage response = await rpcClient.SendRequestAsync(
+                "model/list",
+                new { },
+                timeout.Token).ConfigureAwait(false);
+            return response.Result is JsonElement result ? ParseModelListResult(result) : [];
         }
     }
 

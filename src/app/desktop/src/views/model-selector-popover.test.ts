@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ModelProviderConfig } from "../shared/network/host-client";
-import { resolveAgentRoleModelsPayload } from "./model-selector-popover";
+import { resolveAgentRoleModelsPayload } from "./agent-role-models";
 
 const providers: ModelProviderConfig[] = [
     {

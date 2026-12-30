@@ -26,13 +26,13 @@ import { ConversationTodos } from "./conversation-todos";
 import { ConversationRunSummary } from "./conversation-run-summary";
 import { LogoAnimation } from "./logo-animation";
 import {
-    ModelSelectorPopover,
     readStoredAgentRoleModels,
     resolveAgentRoleModelsPayload,
     writeStoredAgentRoleModels,
     type AgentRoleSelectionsByAgent,
     type DraftModelSelection,
-} from "./model-selector-popover";
+} from "./agent-role-models";
+import { ModelSelectorPopover } from "./model-selector-popover";
 import { ReasoningEffortPopover } from "./reasoning-effort-popover";
 import { TaskListRow } from "./task-list-row";
 
@@ -1437,6 +1437,28 @@ export function HomeView() {
                                         allowsRuntimeModels={allowsRuntimeModels}
                                         allowsPeonyModels={allowsPeonyModels}
                                         runtimeModels={runtimeModels}
+                                        isLoadingRuntimeModels={
+                                            agentModelsQuery.isLoading ||
+                                            agentModelsQuery.isFetching
+                                        }
+                                        onRefreshRuntimeModels={() => {
+                                            void queryClient
+                                                .fetchQuery({
+                                                    queryKey: [
+                                                        "agent-models",
+                                                        normalizedActiveAgentId,
+                                                    ],
+                                                    queryFn: () =>
+                                                        hostClient.getAgentModels(
+                                                            normalizedActiveAgentId,
+                                                            true,
+                                                        ),
+                                                    staleTime: 0,
+                                                })
+                                                .catch(() => {
+                                                    // Ignore transient probe errors; UI stays responsive.
+                                                });
+                                        }}
                                         enabledModelProviders={
                                             enabledModelProviders
                                         }
@@ -1486,6 +1508,8 @@ export function HomeView() {
                                                 t.home.runtimeDefaultModel,
                                             noCustomModels:
                                                 t.home.noCustomModels,
+                                            loadingModels: t.home.loadingModels,
+                                            reloadModels: t.home.reloadModels,
                                             manageModels: t.home.manageModels,
                                             roleHint: t.home.claudeRoleHint,
                                             roleCustomize:

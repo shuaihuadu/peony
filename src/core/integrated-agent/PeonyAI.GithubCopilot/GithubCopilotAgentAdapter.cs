@@ -33,63 +33,52 @@ public sealed class GithubCopilotAgentAdapter(IApprovalPolicy approvalPolicy) : 
     public async Task<IReadOnlyList<AgentRuntimeModelInfo>> ListRuntimeModelsAsync(CancellationToken cancellationToken = default)
     {
         using CancellationTokenSource timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeout.CancelAfter(TimeSpan.FromSeconds(15));
+        timeout.CancelAfter(TimeSpan.FromSeconds(25));
 
-        try
+        await using CopilotClient client = CreateClient();
+        await client.StartAsync(timeout.Token).ConfigureAwait(false);
+        var models = await client.ListModelsAsync(timeout.Token).ConfigureAwait(false);
+        List<AgentRuntimeModelInfo> result = [];
+        HashSet<string> seen = new(StringComparer.OrdinalIgnoreCase);
+        foreach (var model in models)
         {
-            await using CopilotClient client = CreateClient();
-            await client.StartAsync(timeout.Token).ConfigureAwait(false);
-            var models = await client.ListModelsAsync(timeout.Token).ConfigureAwait(false);
-            List<AgentRuntimeModelInfo> result = [];
-            HashSet<string> seen = new(StringComparer.OrdinalIgnoreCase);
-            foreach (var model in models)
+            if (string.IsNullOrWhiteSpace(model.Id) || !seen.Add(model.Id))
             {
-                if (string.IsNullOrWhiteSpace(model.Id) || !seen.Add(model.Id))
-                {
-                    continue;
-                }
-
-                IReadOnlyList<AgentReasoningEffort>? efforts;
-                if (model.Capabilities?.Supports?.ReasoningEffort == false)
-                {
-                    efforts = [];
-                }
-                else if (model.SupportedReasoningEfforts is not null)
-                {
-                    List<AgentReasoningEffort> parsedList = [];
-                    foreach (string raw in model.SupportedReasoningEfforts)
-                    {
-                        if (ParseReasoningEffort(raw) is AgentReasoningEffort parsed && !parsedList.Contains(parsed))
-                        {
-                            parsedList.Add(parsed);
-                        }
-                    }
-
-                    efforts = parsedList;
-                }
-                else
-                {
-                    efforts = null;
-                }
-
-                result.Add(new AgentRuntimeModelInfo(
-                    model.Id,
-                    string.IsNullOrWhiteSpace(model.Name) ? model.Id : model.Name,
-                    model.Vendor,
-                    efforts,
-                    ParseReasoningEffort(model.DefaultReasoningEffort)));
+                continue;
             }
 
-            return result;
+            IReadOnlyList<AgentReasoningEffort>? efforts;
+            if (model.Capabilities?.Supports?.ReasoningEffort == false)
+            {
+                efforts = [];
+            }
+            else if (model.SupportedReasoningEfforts is not null)
+            {
+                List<AgentReasoningEffort> parsedList = [];
+                foreach (string raw in model.SupportedReasoningEfforts)
+                {
+                    if (ParseReasoningEffort(raw) is AgentReasoningEffort parsed && !parsedList.Contains(parsed))
+                    {
+                        parsedList.Add(parsed);
+                    }
+                }
+
+                efforts = parsedList;
+            }
+            else
+            {
+                efforts = null;
+            }
+
+            result.Add(new AgentRuntimeModelInfo(
+                model.Id,
+                string.IsNullOrWhiteSpace(model.Name) ? model.Id : model.Name,
+                model.Vendor,
+                efforts,
+                ParseReasoningEffort(model.DefaultReasoningEffort)));
         }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception)
-        {
-            return [];
-        }
+
+        return result;
     }
 
     /// <inheritdoc />

@@ -1,5 +1,7 @@
 // Copyright (c) ShuaiHua Du. All rights reserved.
 
+using Microsoft.Extensions.Logging;
+
 namespace PeonyAI;
 
 /// <summary>
@@ -8,7 +10,12 @@ namespace PeonyAI;
 /// <param name="store">保存用户自定义智能体配置的存储。</param>
 /// <param name="registry">提供内置和外部智能体运行状态的注册表。</param>
 /// <param name="installer">检查和安装外部智能体命令行的工具。</param>
-public sealed class AgentService(IUserDefinedAgentRepository store, AgentRegistry registry, AgentRuntimeInstaller installer)
+/// <param name="logger">可选的日志记录器。</param>
+public sealed class AgentService(
+    IUserDefinedAgentRepository store,
+    AgentRegistry registry,
+    AgentRuntimeInstaller installer,
+    ILogger<AgentService>? logger = null)
 {
     private static readonly TimeSpan runtimeModelCacheDuration = TimeSpan.FromMinutes(2);
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, (DateTimeOffset ExpiresAt, AgentModelCatalog Catalog)> _modelCatalogCache = new(StringComparer.OrdinalIgnoreCase);
@@ -85,11 +92,30 @@ public sealed class AgentService(IUserDefinedAgentRepository store, AgentRegistr
         }
 
         AgentModelCatalog catalog;
+        bool shouldCache = true;
         if (adapter is IRuntimeModelCatalogProvider provider)
         {
-            IReadOnlyList<AgentRuntimeModelInfo> models = provider.ModelSelectionPolicy == AgentModelSelectionPolicy.PeonyOnly
-                ? []
-                : await provider.ListRuntimeModelsAsync(cancellationToken).ConfigureAwait(false);
+            IReadOnlyList<AgentRuntimeModelInfo> models = [];
+            if (provider.ModelSelectionPolicy != AgentModelSelectionPolicy.PeonyOnly)
+            {
+                try
+                {
+                    models = await provider.ListRuntimeModelsAsync(cancellationToken).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    logger?.LogWarning(ex, "Failed to list runtime models for agent {AgentId}.", normalizedId);
+                    models = [];
+                }
+
+                // 外部运行时未能加载出模型时不缓存空列表，避免首次超时或刚登录前的失败锁死 2 分钟。
+                shouldCache = models.Count > 0;
+            }
+
             catalog = new AgentModelCatalog(
                 normalizedId,
                 provider.ModelSelectionPolicy,
@@ -107,7 +133,11 @@ public sealed class AgentService(IUserDefinedAgentRepository store, AgentRegistr
                 []);
         }
 
-        this._modelCatalogCache[normalizedId] = (now.Add(runtimeModelCacheDuration), catalog);
+        if (shouldCache)
+        {
+            this._modelCatalogCache[normalizedId] = (now.Add(runtimeModelCacheDuration), catalog);
+        }
+
         return catalog;
     }
 

@@ -85,6 +85,8 @@ export interface UiDictionary {
         peonyModelsGroup: string;
         runtimeDefaultModel: string;
         noCustomModels: string;
+        loadingModels: string;
+        reloadModels: string;
         claudeRoleHint: string;
         claudeRoleCustomize: string;
         claudeRoleCollapse: string;
@@ -342,6 +344,8 @@ export const resources: Record<AppLocale, UiDictionary> = {
             peonyModelsGroup: "自定义模型",
             runtimeDefaultModel: "默认",
             noCustomModels: "暂未添加模型",
+            loadingModels: "正在加载模型列表…",
+            reloadModels: "重新加载",
             claudeRoleHint: "辅助与子任务默认同步使用此模型",
             claudeRoleCustomize: "自定义分配",
             claudeRoleCollapse: "收起",
@@ -642,6 +646,8 @@ export const resources: Record<AppLocale, UiDictionary> = {
             runtimeModelsGroup: "Built-in",
             peonyModelsGroup: "Custom models",
             runtimeDefaultModel: "Default",
+            loadingModels: "Loading models…",
+            reloadModels: "Reload",
             noCustomModels: "No models configured yet",
             tabArtifacts: "Results",
             tabChanges: "Changes",

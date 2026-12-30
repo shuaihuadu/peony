@@ -230,11 +230,25 @@ public sealed class ExternalProcessRunner(IExecutableLocator executableLocator) 
         IReadOnlyList<string> arguments,
         string? workingDirectory,
         IReadOnlyDictionary<string, string>? environmentVariables,
-        bool redirectStandardInput)
+        bool redirectStandardInput) =>
+        BuildStartInfo(
+            executable,
+            arguments,
+            workingDirectory,
+            environmentVariables,
+            redirectStandardInput,
+            OperatingSystem.IsWindows());
+
+    internal static ProcessStartInfo BuildStartInfo(
+        string executable,
+        IReadOnlyList<string> arguments,
+        string? workingDirectory,
+        IReadOnlyDictionary<string, string>? environmentVariables,
+        bool redirectStandardInput,
+        bool isWindows)
     {
         ProcessStartInfo startInfo = new()
         {
-            FileName = executable,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             RedirectStandardInput = redirectStandardInput,
@@ -243,6 +257,24 @@ public sealed class ExternalProcessRunner(IExecutableLocator executableLocator) 
             StandardOutputEncoding = Encoding.UTF8,
             StandardErrorEncoding = Encoding.UTF8,
         };
+
+        if (isWindows && IsWindowsBatchScript(executable))
+        {
+            // Windows 下 UseShellExecute=false 无法可靠直接启动 npm 生成的 .cmd/.bat 脚本，需通过 cmd.exe /d /s /c 包装。
+            string comspec = Environment.GetEnvironmentVariable("COMSPEC") is { Length: > 0 } envComspec
+                ? envComspec
+                : "cmd.exe";
+            startInfo.FileName = comspec;
+            startInfo.Arguments = BuildWindowsCmdArguments(executable, arguments);
+        }
+        else
+        {
+            startInfo.FileName = executable;
+            foreach (string arg in arguments)
+            {
+                startInfo.ArgumentList.Add(arg);
+            }
+        }
 
         if (redirectStandardInput)
         {
@@ -265,11 +297,66 @@ public sealed class ExternalProcessRunner(IExecutableLocator executableLocator) 
             }
         }
 
+        return startInfo;
+    }
+
+    internal static bool IsWindowsBatchScript(string executable) =>
+        executable.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase)
+        || executable.EndsWith(".bat", StringComparison.OrdinalIgnoreCase);
+
+    internal static string BuildWindowsCmdArguments(string executable, IReadOnlyList<string> arguments)
+    {
+        StringBuilder inner = new();
+        inner.Append(QuoteWindowsCommandToken(executable));
         foreach (string arg in arguments)
         {
-            startInfo.ArgumentList.Add(arg);
+            inner.Append(' ');
+            inner.Append(QuoteWindowsCommandToken(arg));
         }
 
-        return startInfo;
+        return $"/d /s /c \"{inner}\"";
+    }
+
+    private static string QuoteWindowsCommandToken(string token)
+    {
+        if (string.IsNullOrEmpty(token))
+        {
+            return "\"\"";
+        }
+
+        StringBuilder sb = new(token.Length + 4);
+        sb.Append('"');
+        int backslashes = 0;
+        foreach (char ch in token)
+        {
+            if (ch == '\\')
+            {
+                backslashes++;
+            }
+            else if (ch == '"')
+            {
+                sb.Append('\\', (backslashes * 2) + 1);
+                sb.Append('"');
+                backslashes = 0;
+            }
+            else
+            {
+                if (backslashes > 0)
+                {
+                    sb.Append('\\', backslashes);
+                    backslashes = 0;
+                }
+
+                sb.Append(ch);
+            }
+        }
+
+        if (backslashes > 0)
+        {
+            sb.Append('\\', backslashes * 2);
+        }
+
+        sb.Append('"');
+        return sb.ToString();
     }
 }

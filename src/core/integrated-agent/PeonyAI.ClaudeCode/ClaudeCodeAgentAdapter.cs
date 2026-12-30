@@ -22,9 +22,23 @@ public sealed class ClaudeCodeAgentAdapter(IExternalProcessRunner processRunner)
     /// <inheritdoc />
     public AgentModelSelectionPolicy ModelSelectionPolicy => AgentModelSelectionPolicy.RuntimeOrPeony;
 
+    private static readonly AgentReasoningEffort[] defaultClaudeEfforts =
+    [
+        AgentReasoningEffort.Low,
+        AgentReasoningEffort.Medium,
+        AgentReasoningEffort.High,
+        AgentReasoningEffort.ExtraHigh,
+    ];
+
+    private static readonly IReadOnlyList<AgentRuntimeModelInfo> fallbackRuntimeModels =
+    [
+        new("sonnet", "Claude Sonnet", "Claude Code", defaultClaudeEfforts),
+        new("opus", "Claude Opus", "Claude Code", defaultClaudeEfforts),
+        new("haiku", "Claude Haiku", "Claude Code", defaultClaudeEfforts),
+    ];
+
     /// <inheritdoc />
-    public IReadOnlyList<AgentReasoningEffort> DefaultReasoningEfforts =>
-        [AgentReasoningEffort.Low, AgentReasoningEffort.Medium, AgentReasoningEffort.High, AgentReasoningEffort.ExtraHigh];
+    public IReadOnlyList<AgentReasoningEffort> DefaultReasoningEfforts => defaultClaudeEfforts;
 
     /// <inheritdoc />
     public IReadOnlyList<string> SupportedModelRoles =>
@@ -33,24 +47,22 @@ public sealed class ClaudeCodeAgentAdapter(IExternalProcessRunner processRunner)
     /// <inheritdoc />
     public Task<IReadOnlyList<AgentRuntimeModelInfo>> ListRuntimeModelsAsync(CancellationToken cancellationToken = default)
     {
-        try
+        string settingsPath = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+            ".claude",
+            "settings.json");
+        if (File.Exists(settingsPath))
         {
-            string settingsPath = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-                ".claude",
-                "settings.json");
-            if (!File.Exists(settingsPath))
-            {
-                return Task.FromResult<IReadOnlyList<AgentRuntimeModelInfo>>([]);
-            }
-
             string json = File.ReadAllText(settingsPath);
-            return Task.FromResult(ParseSettingsModels(json));
+            IReadOnlyList<AgentRuntimeModelInfo> parsed = ParseSettingsModels(json);
+            if (parsed.Count > 0)
+            {
+                return Task.FromResult(parsed);
+            }
         }
-        catch (Exception)
-        {
-            return Task.FromResult<IReadOnlyList<AgentRuntimeModelInfo>>([]);
-        }
+
+        // 未在 ~/.claude/settings.json 显式配置模型时，提供 Claude Code 官方内置别名（sonnet/opus/haiku）供直接切换。
+        return Task.FromResult(fallbackRuntimeModels);
     }
 
     /// <summary>

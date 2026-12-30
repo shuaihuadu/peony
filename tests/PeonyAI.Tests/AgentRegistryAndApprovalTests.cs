@@ -466,6 +466,127 @@ public sealed class AgentRegistryAndApprovalTests
         Assert.HasCount(0, codexParsed[0].SupportedReasoningEfforts!);
     }
 
+    [TestMethod]
+    public void ExternalProcessRunner_WrapsWindowsBatchScriptsThroughCmd()
+    {
+        // Arrange
+        const string BatchPath = @"C:\Users\Test User\AppData\Roaming\npm\codex.cmd";
+        const string ExePath = @"C:\Program Files\Git\cmd\git.exe";
+
+        // Act
+        System.Diagnostics.ProcessStartInfo cmdStart = ExternalProcessRunner.BuildStartInfo(
+            BatchPath,
+            ["app-server", "--settings", "{\"env\":{\"A\":\"1\"}}"],
+            workingDirectory: null,
+            environmentVariables: null,
+            redirectStandardInput: true,
+            isWindows: true);
+        System.Diagnostics.ProcessStartInfo exeStart = ExternalProcessRunner.BuildStartInfo(
+            ExePath,
+            ["--version"],
+            workingDirectory: null,
+            environmentVariables: null,
+            redirectStandardInput: false,
+            isWindows: true);
+        System.Diagnostics.ProcessStartInfo unixStart = ExternalProcessRunner.BuildStartInfo(
+            "/opt/homebrew/bin/codex",
+            ["app-server"],
+            workingDirectory: null,
+            environmentVariables: null,
+            redirectStandardInput: true,
+            isWindows: false);
+
+        // Assert
+        Assert.IsTrue(cmdStart.FileName.EndsWith("cmd.exe", StringComparison.OrdinalIgnoreCase));
+        Assert.StartsWith("/d /s /c \"", cmdStart.Arguments);
+        StringAssert.Contains(cmdStart.Arguments, BatchPath);
+        StringAssert.Contains(cmdStart.Arguments, "\"app-server\"");
+        StringAssert.Contains(cmdStart.Arguments, "\\\"env\\\"");
+        Assert.AreEqual(0, cmdStart.ArgumentList.Count);
+
+        Assert.AreEqual(ExePath, exeStart.FileName);
+        Assert.HasCount(1, exeStart.ArgumentList);
+        Assert.AreEqual("--version", exeStart.ArgumentList[0]);
+
+        Assert.AreEqual("/opt/homebrew/bin/codex", unixStart.FileName);
+        Assert.HasCount(1, unixStart.ArgumentList);
+    }
+
+    [TestMethod]
+    public async Task AgentService_DoesNotCacheEmptyOrFailedRuntimeModelProbeAsync()
+    {
+        // Arrange
+        FlakyRuntimeModelAdapter adapter = new();
+        AgentRegistry registry = new([adapter]);
+        AgentService service = new(
+            new StubUserDefinedAgentRepository(),
+            registry,
+            new AgentRuntimeInstaller());
+
+        // Act: 1st call throws, 2nd call returns real model, 3rd call hits cache
+        AgentModelCatalog first = await service.GetModelCatalogAsync("flaky-agent").ConfigureAwait(false);
+        AgentModelCatalog second = await service.GetModelCatalogAsync("flaky-agent").ConfigureAwait(false);
+        AgentModelCatalog third = await service.GetModelCatalogAsync("flaky-agent").ConfigureAwait(false);
+
+        // Assert
+        Assert.HasCount(0, first.RuntimeModels);
+        Assert.HasCount(1, second.RuntimeModels);
+        Assert.AreEqual("model-v1", second.RuntimeModels[0].Id);
+        Assert.HasCount(1, third.RuntimeModels);
+        Assert.AreEqual(2, adapter.Calls);
+    }
+
+    private sealed class FlakyRuntimeModelAdapter : IAgentAdapter, IRuntimeModelCatalogProvider
+    {
+        public int Calls { get; private set; }
+
+        public AgentDescriptor Descriptor { get; } = new(
+            "flaky-agent",
+            "Flaky Agent",
+            "Test",
+            AgentOrigin.External,
+            "#123456",
+            new AgentCapabilities(true, true, true, false));
+
+        public AgentModelSelectionPolicy ModelSelectionPolicy => AgentModelSelectionPolicy.RuntimeOrPeony;
+
+        public IReadOnlyList<AgentReasoningEffort> DefaultReasoningEfforts => [AgentReasoningEffort.Low, AgentReasoningEffort.High];
+
+        public Task<AgentAvailability> CheckAvailabilityAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult(new AgentAvailability(true, "1.0.0", "Ready"));
+
+        public Task<IReadOnlyList<AgentRuntimeModelInfo>> ListRuntimeModelsAsync(CancellationToken cancellationToken = default)
+        {
+            this.Calls++;
+            if (this.Calls == 1)
+            {
+                throw new InvalidOperationException("Simulated transient probe failure");
+            }
+
+            return Task.FromResult<IReadOnlyList<AgentRuntimeModelInfo>>([new("model-v1", "Model V1")]);
+        }
+
+        public async IAsyncEnumerable<AgentRunEvent> RunAsync(
+            AgentRunRequest request,
+            [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            await Task.CompletedTask.ConfigureAwait(false);
+            yield return new RunCompletedEvent("ok");
+        }
+    }
+
+    private sealed class StubUserDefinedAgentRepository : IUserDefinedAgentRepository
+    {
+        public Task<IReadOnlyList<UserDefinedAgent>> ListUserDefinedAgentsAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<UserDefinedAgent>>([]);
+
+        public Task<UserDefinedAgent> UpsertUserDefinedAgentAsync(UserDefinedAgent agent, CancellationToken cancellationToken = default) =>
+            Task.FromResult(agent);
+
+        public Task<bool> DeleteUserDefinedAgentAsync(string id, CancellationToken cancellationToken = default) =>
+            Task.FromResult(false);
+    }
+
     private sealed class StubModelProviderRepository(IReadOnlyList<ModelProviderConfig> providers) : IModelProviderRepository
     {
         public Task<IReadOnlyList<ModelProviderConfig>> ListModelProvidersAsync(CancellationToken cancellationToken = default) =>

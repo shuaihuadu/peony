@@ -403,9 +403,9 @@ export const hostClient = {
         requestJson<{ status: string; database: string }>("/health", { signal }),
 
     listAgents: () => requestJson<AgentsResponse>("/api/agents"),
-    getAgentModels: (id: string) =>
+    getAgentModels: (id: string, refresh = false) =>
         requestJson<AgentModelCatalog>(
-            `/api/agents/${encodeURIComponent(id)}/models`,
+            `/api/agents/${encodeURIComponent(id)}/models${refresh ? "?refresh=true" : ""}`,
         ),
     checkAgentUpdates: () =>
         requestJson<Record<string, AgentUpdateInfo>>("/api/agents/updates"),

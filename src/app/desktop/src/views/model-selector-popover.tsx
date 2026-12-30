@@ -1,91 +1,22 @@
 import { useState } from "react";
 import type {
     AgentModelRole,
-    AgentRoleModels,
     AgentRuntimeModelInfo,
     ModelProviderConfig,
 } from "../shared/network/host-client";
-
-const agentRoleModelsStorageKey = "peony.agentRoleModels.v1";
-
-export type AgentRoleSelections = Partial<Record<AgentModelRole, string | null>>;
-export type AgentRoleSelectionsByAgent = Record<string, AgentRoleSelections>;
-
-export type DraftModelSelection =
-    | { kind: "runtime"; modelId: string | null }
-    | { kind: "peony"; providerId: string }
-    | null;
-
-export type EffectiveModelChoice =
-    | { kind: "runtime"; modelId: string | null }
-    | { kind: "peony"; provider: ModelProviderConfig }
-    | null;
-
-export const readStoredAgentRoleModels = (): AgentRoleSelectionsByAgent => {
-    if (typeof window === "undefined") {
-        return {};
-    }
-    try {
-        const raw = window.localStorage.getItem(agentRoleModelsStorageKey);
-        if (!raw) return {};
-        const parsed = JSON.parse(raw) as Record<string, unknown>;
-        if (!parsed || typeof parsed !== "object") return {};
-        const result: AgentRoleSelectionsByAgent = {};
-        for (const [agentId, entry] of Object.entries(parsed)) {
-            if (!entry || typeof entry !== "object") continue;
-            const roleMap: AgentRoleSelections = {};
-            for (const [role, value] of Object.entries(entry as Record<string, unknown>)) {
-                if (typeof value === "string" && value.trim()) {
-                    roleMap[role as AgentModelRole] = value.trim();
-                }
-            }
-            if (Object.keys(roleMap).length > 0) {
-                result[agentId] = roleMap;
-            }
-        }
-        return result;
-    } catch {
-        return {};
-    }
-};
-
-export const writeStoredAgentRoleModels = (next: AgentRoleSelectionsByAgent) => {
-    if (typeof window === "undefined") return;
-    try {
-        window.localStorage.setItem(agentRoleModelsStorageKey, JSON.stringify(next));
-    } catch {
-        // Ignore storage quota or private-mode errors.
-    }
-};
-
-export const resolveAgentRoleModelsPayload = (
-    supportedRoles: ReadonlyArray<AgentModelRole>,
-    selections: AgentRoleSelections | undefined,
-    enabledProviders: ReadonlyArray<ModelProviderConfig>,
-): AgentRoleModels | undefined => {
-    if (supportedRoles.length === 0 || !selections) {
-        return undefined;
-    }
-    const resolved: AgentRoleModels = {};
-    for (const role of supportedRoles) {
-        const providerId = selections[role];
-        if (!providerId) continue;
-        const provider = enabledProviders.find((p) => p.id === providerId);
-        if (provider) {
-            resolved[role] = {
-                providerId: provider.id,
-                modelId: provider.defaultModel,
-            };
-        }
-    }
-    return Object.keys(resolved).length > 0 ? resolved : undefined;
-};
+import type {
+    AgentRoleSelections,
+    DraftModelSelection,
+    EffectiveModelChoice,
+} from "./agent-role-models";
 
 interface ModelSelectorLabels {
     runtimeModelsGroup: string;
     peonyModelsGroup: string;
     runtimeDefaultModel: string;
     noCustomModels: string;
+    loadingModels: string;
+    reloadModels: string;
     manageModels: string;
     roleHint: string;
     roleCustomize: string;
@@ -101,6 +32,8 @@ interface ModelSelectorPopoverProps {
     allowsRuntimeModels: boolean;
     allowsPeonyModels: boolean;
     runtimeModels: ReadonlyArray<AgentRuntimeModelInfo>;
+    isLoadingRuntimeModels?: boolean;
+    onRefreshRuntimeModels?: () => void;
     enabledModelProviders: ReadonlyArray<ModelProviderConfig>;
     effectiveModelChoice: EffectiveModelChoice;
     activeModelButtonLabel: string;
@@ -119,6 +52,8 @@ export function ModelSelectorPopover({
     allowsRuntimeModels,
     allowsPeonyModels,
     runtimeModels,
+    isLoadingRuntimeModels = false,
+    onRefreshRuntimeModels,
     enabledModelProviders,
     effectiveModelChoice,
     activeModelButtonLabel,
@@ -181,6 +116,13 @@ export function ModelSelectorPopover({
                             ? "peony"
                             : "runtime",
                     );
+                    if (
+                        allowsRuntimeModels &&
+                        runtimeModels.length === 0 &&
+                        !isLoadingRuntimeModels
+                    ) {
+                        onRefreshRuntimeModels?.();
+                    }
                     onOpenChange(true);
                 }}
             >
@@ -216,7 +158,20 @@ export function ModelSelectorPopover({
 
                     <div className="model-popover-list">
                         {activeTab === "runtime" ? (
-                            runtimeModels.length > 0 ? (
+                            isLoadingRuntimeModels &&
+                            runtimeModels.length === 0 ? (
+                                <div
+                                    className="model-popover-loading"
+                                    role="status"
+                                    aria-live="polite"
+                                >
+                                    <span
+                                        className="model-popover-spinner"
+                                        aria-hidden="true"
+                                    />
+                                    <span>{labels.loadingModels}</span>
+                                </div>
+                            ) : runtimeModels.length > 0 ? (
                                 runtimeModels.map((model) => (
                                     <button
                                         key={`runtime:${model.id}`}
@@ -241,21 +196,32 @@ export function ModelSelectorPopover({
                                     </button>
                                 ))
                             ) : (
-                                <button
-                                    className={`popover-item ${effectiveModelChoice?.kind === "runtime" && effectiveModelChoice.modelId === null ? "selected" : ""}`}
-                                    type="button"
-                                    onClick={() => {
-                                        onSelectModel({
-                                            kind: "runtime",
-                                            modelId: null,
-                                        });
-                                        onOpenChange(false);
-                                    }}
-                                >
-                                    <span className="popover-item-title">
-                                        {labels.runtimeDefaultModel}
-                                    </span>
-                                </button>
+                                <>
+                                    <button
+                                        className={`popover-item ${effectiveModelChoice?.kind === "runtime" && effectiveModelChoice.modelId === null ? "selected" : ""}`}
+                                        type="button"
+                                        onClick={() => {
+                                            onSelectModel({
+                                                kind: "runtime",
+                                                modelId: null,
+                                            });
+                                            onOpenChange(false);
+                                        }}
+                                    >
+                                        <span className="popover-item-title">
+                                            {labels.runtimeDefaultModel}
+                                        </span>
+                                    </button>
+                                    {onRefreshRuntimeModels && (
+                                        <button
+                                            className="model-popover-reload"
+                                            type="button"
+                                            onClick={onRefreshRuntimeModels}
+                                        >
+                                            {labels.reloadModels}
+                                        </button>
+                                    )}
+                                </>
                             )
                         ) : enabledModelProviders.length > 0 ? (
                             enabledModelProviders.map((provider) => (
