@@ -8,7 +8,7 @@ authors:
     role: agent
 reviewers: []
 created: 2026-12-05
-updated: 2026-12-14
+updated: 2026-12-30
 ---
 
 <!-- markdownlint-disable MD025 -->
@@ -337,7 +337,7 @@ erDiagram
 | 分组           | 方法与路径                                                                                                                                                             | 说明                                                    |
 | -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
 | 健康检查       | `GET /health`                                                                                                                                                          | 返回服务状态、版本与数据库路径                          |
-| 智能体         | `GET /api/agents`                                                                                                                                                      | 列出内置、自定义与外部智能体及本机可用性                |
+| 智能体         | `GET /api/agents` / `GET /api/agents/{id}/models`                                                                                                                      | 列出智能体及可用性；查询指定智能体模型策略、运行时自有模型与支持的角色槽位（支持 `?refresh=true`） |
 | 自定义智能体   | `POST /api/agents/custom` / `PUT /api/agents/custom/{id}` / `DELETE /api/agents/custom/{id}`                                                                           | 创建、编辑、删除自定义智能体                            |
 | 文件夹         | `GET /api/folders` / `POST /api/folders` / `DELETE /api/folders/{id}`                                                                                                  | 管理常用本地文件夹                                      |
 | 文件浏览       | `GET /api/folders/{id}/files`                                                                                                                                          | 列出文件夹内文件（供输入框引用文件）                    |
@@ -405,8 +405,8 @@ sequenceDiagram
   - 底部固定：**语言切换（EN / 中）**、**深浅主题切换**、**用户头像**（点击直达个人资料）
 - **主页**：
     - 可收起任务列表（256px）：`+ 新建任务 (⌘N)` + 分页对话列表。行内「⋯」提供重命名、置顶或取消置顶、删除。置顶后回到第一页，不切换正在查看的对话；确认删除当前对话后回到新建对话，删除其他对话保留当前查看项。
-    - 主任务画布：对话消息、可折叠步骤、内联确认卡片、成果快捷芯片及底部悬浮输入框。新建时默认「不使用文件夹」。所有 Agent 可选择、更换或添加目录，保存后对下一条消息生效并清除旧目录附件。Peony Agent 和应用内自定义 Agent 也可清除目录；无文件夹时隐藏文件引用与协作模式，有历史文件时仍可打开成果抽屉。外部 Agent 跨目录时在同一对话用已有文字接续，并提示旧目录状态未传递。
-    - 输入区显示执行状态；对话执行、等待确认或重新生成时，停止按钮取代发送按钮。停止使用原有任务取消接口，收到结束结果后恢复发送，保留输入框草稿和聊天记录。
+    - 主任务画布：对话消息、可折叠步骤、内联确认卡片、成果快捷芯片及底部悬浮输入框。新建对话默认绑定系统默认工作区（个人设置中可修改为任意本机已有目录，不可清空）；所有 Agent 均可在当前对话内选择、更换或添加目录，变更对下一条消息生效并清除旧目录附件，不修改系统默认工作区。既有无文件夹历史会话继续保持纯文本状态，无文件夹时隐藏文件引用与协作模式，有历史文件时仍可打开成果抽屉。外部 Agent 跨目录时在同一对话用已有文字接续，并提示旧目录状态未传递。
+    - 输入区底部工具栏包含智能体选择、独立拆分的模型选择弹窗（按策略提供运行时自带模型 / 自定义模型双 Tab，及由 `supportedModelRoles` 元数据驱动的辅助/子任务自定义模型分配）、协作模式与独立拆分的思考深度渐变滑块弹窗；对话执行、等待确认或重新生成时，停止按钮取代发送按钮，停止后保留输入框草稿和聊天记录。
     - 工作区任务的右侧按需抽屉（368px，默认收起）：`成果预览`（Markdown / 表格 / 用默认应用打开）与 `文件改动`（Diff / 单文件与全部恢复原样）。普通对话不提供此入口。
 - **技能和工具**（左侧二级菜单 210px + 右侧全页）：
   - `技能列表` / `技能目录`（多路径增删与启停）/ `常用工具`（系统内置 Tools）/ `MCP 服务`（添加 Stdio 或 HTTP、测试、启停、移除）/ `外部连接`
@@ -424,6 +424,12 @@ sequenceDiagram
 5. **Phase 5（三平台打包与验收）**：完成 Windows（x64 `.exe`）、Linux（x64 `.AppImage` / `.deb` / `.rpm`）、macOS（arm64 / x64 `.dmg` / `.zip`）自包含打包、核心单元测试与端到端冒烟验证。
 
 ## 8. 决策更新
+
+- **2026-12-30，外部运行时角色模型分工、本地桥接与策略 DI 收口**：
+  - `IRuntimeModelCatalogProvider` 与 `AgentModelCatalog` 新增 `SupportedModelRoles` 元数据（Claude Code 声明 `auxiliary`、`subagent`，其余运行时默认空列表），桌面端据此在模型选择弹窗内动态渲染角色分配面板并按 `agentId` 持久化本地选择；任务创建与追问接口支持可选 `reasoningEffort` 与 `roleModels`。
+  - `ClaudeCodeEnvironmentStrategy` 默认将全部 6 个内部模型槽位（主模型/Opus/Sonnet/Haiku/Small-Fast/Subagent）同步到主模型，消除后台辅助请求 404；当角色槽位指向其他自定义模型提供方时，经 `AnthropicBridgeModelRoute`（`peony-route:<providerId>:<modelId>`）由 `AnthropicMessagesBridge` 自动跨提供方路由。
+  - `AnthropicMessagesBridge` 不再将 Anthropic `"thinking": { "type": "disabled" }` 翻译为 `ReasoningEffort.None`（避免 OpenAI Responses / Azure 推理模型 HTTP 400），并先拉取上游首个流式分片后再提交 HTTP 200 SSE 响应头。
+  - `AnthropicEndpointResolver` 统一 Claude Code、GitHub Copilot 与 Pi Agent 的直连/本地桥接解析；全部 `IAgentEnvironmentStrategy` 改为 DI 集合注入；`AgentService` 在运行时安装/升级成功后自动清除模型目录缓存，并支持 `GET /api/agents/{id}/models?refresh=true`。
 
 - **2026-12-30，对话窗口智能体模型选择策略与运行时自有模型加载**：按智能体区分三类模型策略——`PeonyOnly`（Peony、自定义智能体、Pi Agent，必选 Peony「AI模型」）、`RuntimeOrPeony`（Codex、Claude Code、GitHub Copilot，可在运行时自有模型与 Peony「AI模型」间切换）、`RuntimeOnly`（Google Antigravity，仅支持自身账号模型）。新增 `GET /api/agents/{id}/models` 返回策略及运行时自有模型列表（含支持的推理程度），未传 `modelProviderId` 时 `RuntimeOrPeony` 运行时不劫持本机配置，详见 [实施范围](../04-implementation/agent-model-selection/scope.md)。
 

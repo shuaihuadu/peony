@@ -8,7 +8,7 @@ authors:
     role: agent
 reviewers: []
 created: 2026-12-05
-updated: 2026-12-14
+updated: 2026-12-30
 ---
 
 <!-- markdownlint-disable MD025 -->
@@ -122,6 +122,7 @@ Azure CLI 复用用户已完成的 `az login`，Peony AI 不代登录、不修�
 2. **协议桥接与事件映射**：以目标文件夹为工作目录启动或连接运行时，将各自原生协议（如 Codex `app-server` JSON-RPC / `exec --json`、Claude Code `stream-json`、Copilot CLI/SDK、Pi Agent / Antigravity 协议）实时转换为统一的 `AgentRunEvent` 流。
   原生会话续接要求上一次绑定的目录与本轮一致。切换目录时，宿主不传旧会话标识，仅用已保存的用户文字和原始回复接续；旧目录的附件与原生工具状态不随请求传递。
 3. **会话续跑与进程树回收**：记录外部 `ExternalSessionId` 支持多轮追问；取消、超时或退出时回收整个进程树（`Kill(entireProcessTree: true)`）。
+4. **模型策略元数据与本地协议桥接**：适配器按需实现 `IRuntimeModelCatalogProvider` 声明模型选择策略（`PeonyOnly` / `RuntimeOrPeony` / `RuntimeOnly`）、本机自有模型、默认推理档位与可选的多角色模型槽位（`SupportedModelRoles`）。外部运行时选用 Peony 自定义模型时，由 DI 注册的 `IAgentEnvironmentStrategy` 集合与 `AnthropicEndpointResolver` 统一解析直连或本地 `/compat/anthropic/{providerId}` 桥接端点，并支持通过 `peony-route:<providerId>:<modelId>` 在同一会话内跨模型提供方分发角色请求。
 
 ### 3.4 系统内置 Tools、本机 Skills 与本机 MCP
 

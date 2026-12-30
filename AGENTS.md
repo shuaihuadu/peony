@@ -14,7 +14,7 @@ Peony AI 是一款跨平台桌面 **AI Agent 应用**（支持 **Windows、Linux
 
 - **桌面端**：Electron + React 19 + Vite 6 + TypeScript 5.x + Zustand
 - **本地宿主与 Agent 引擎**：.NET 11（`net11.0`）+ ASP.NET Core + Microsoft Agent Framework（`Microsoft.Agents.AI`）+ `Microsoft.Extensions.AI`
-- **多模型 Provider**：OpenAI Chat Completion、Claude Messages（Anthropic）、OpenAI Chat Completion 兼容接口（Azure OpenAI、Ollama、DeepSeek 等）
+- **多模型 Provider**：OpenAI Chat Completions、OpenAI Responses、Anthropic Messages、Gemini GenerateContent 及兼容接口（Azure、Ollama、DeepSeek 等）
 - **本地存储与凭据**：SQLite（`Microsoft.Data.Sqlite`，WAL 模式）；API Key 等敏感凭据仅存操作系统安全存储（Electron `safeStorage`）
 - **扩展体系**：多路径本机 Skills（`SKILL.md`）、本机/远程 MCP（`ModelContextProtocol`）、系统内置 Tools 注册框架、定时任务调度器
 - **测试**：MSTest.Sdk（后端）、Vitest（前端）、Playwright（端到端）
