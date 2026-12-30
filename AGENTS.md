@@ -69,6 +69,7 @@ src/
 - 架构设计：[docs/02-architecture/architecture.md](docs/02-architecture/architecture.md)
 - 详细设计：[docs/03-detailed-design/detailed-design.md](docs/03-detailed-design/detailed-design.md)
 - 实施细则与开发文档：[docs/04-implementation/README.md](docs/04-implementation/README.md)
+- 测试指引与测试用例：[docs/05-testing/README.md](docs/05-testing/README.md)
 - 交互原型：[prototypes/peonyai-workbench/README.md](prototypes/peonyai-workbench/README.md)
 
 ## 5. 给 AI 工具的通用指令

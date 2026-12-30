@@ -11,6 +11,7 @@
 | [详细设计](03-detailed-design/detailed-design.md)                             | 关键契约、流程、数据模型与界面规范     |
 | [智能体工作模式与权限模型](03-detailed-design/agent-modes-and-permissions.md) | 待评审的专题设计，不代表当前实现       |
 | [实施细则](04-implementation/README.md)                                       | 功能实施的复用盘点、范围确认与交付验证 |
+| [测试体系与用例](05-testing/README.md)                                        | 测试指引、质量规范与完整功能测试用例集 |
 
 保留上表列出的阶段目录，不为补齐编号创建空阶段。
 
