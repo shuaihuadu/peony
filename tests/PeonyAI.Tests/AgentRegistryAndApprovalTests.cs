@@ -246,6 +246,31 @@ public sealed class AgentRegistryAndApprovalTests
     }
 
     [TestMethod]
+    public void ClaudeCodeAgentAdapter_BuildArguments_MapsExecutionModesToPermissionMode()
+    {
+        // Arrange
+        AgentRunRequest autoHandle = new(Guid.CreateVersion7(), "/tmp", "write file", AgentExecutionMode.AutoHandle);
+        AgentRunRequest planOnly = new(Guid.CreateVersion7(), "/tmp", "plan task", AgentExecutionMode.PlanOnly);
+        AgentRunRequest askBeforeEdit = new(Guid.CreateVersion7(), "/tmp", "edit file", AgentExecutionMode.AskBeforeEdit);
+
+        // Act
+        List<string> autoArgs = ClaudeCodeAgentAdapter.BuildArguments(autoHandle).ToList();
+        List<string> planArgs = ClaudeCodeAgentAdapter.BuildArguments(planOnly).ToList();
+        List<string> askArgs = ClaudeCodeAgentAdapter.BuildArguments(askBeforeEdit).ToList();
+
+        // Assert
+        int autoModeIndex = autoArgs.IndexOf("--permission-mode");
+        Assert.IsTrue(autoModeIndex >= 0 && autoModeIndex + 1 < autoArgs.Count);
+        Assert.AreEqual("bypassPermissions", autoArgs[autoModeIndex + 1]);
+
+        int planModeIndex = planArgs.IndexOf("--permission-mode");
+        Assert.IsTrue(planModeIndex >= 0 && planModeIndex + 1 < planArgs.Count);
+        Assert.AreEqual("plan", planArgs[planModeIndex + 1]);
+
+        CollectionAssert.DoesNotContain(askArgs, "bypassPermissions");
+    }
+
+    [TestMethod]
     public void ExternalBridgeAdapters_IncludeRoutingOverridesWithoutLeakingApiKey()
     {
         // Arrange

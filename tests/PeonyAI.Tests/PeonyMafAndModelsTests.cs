@@ -119,6 +119,31 @@ public sealed class PeonyMafAndModelsTests
     }
 
     [TestMethod]
+    public void AnthropicMessagesBridge_DisabledThinkingOmitsReasoningEffort()
+    {
+        // Arrange: Anthropic clients send thinking.type="disabled" on non-thinking / tool-continuation turns;
+        // omitting ReasoningOptions avoids sending unsupported reasoning.effort="none" to OpenAI Responses models.
+        const string RequestJson = """
+            {
+              "model": "gpt-6.1-sol",
+              "stream": true,
+              "thinking": { "type": "disabled" },
+              "messages": [
+                {"role":"user","content":"Continue"}
+              ]
+            }
+            """;
+
+        using JsonDocument doc = JsonDocument.Parse(RequestJson);
+
+        // Act
+        AnthropicMessagesBridge.TranslatedRequest translated = AnthropicMessagesBridge.TranslateRequest(doc.RootElement, "gpt-6.1-sol");
+
+        // Assert
+        Assert.IsNull(translated.Options.Reasoning);
+    }
+
+    [TestMethod]
     public async Task AzureApiKey_UsesResponsesRouteAndRotatedCredentialAsync()
     {
         // Arrange

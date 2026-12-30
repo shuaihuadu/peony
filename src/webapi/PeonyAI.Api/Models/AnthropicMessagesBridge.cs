@@ -8,9 +8,11 @@ namespace PeonyAI.Models;
 /// </summary>
 /// <param name="providerRepository">模型提供方配置仓储。</param>
 /// <param name="chatClientFactory">统一对话客户端工厂。</param>
+/// <param name="logger">日志记录器。</param>
 public sealed class AnthropicMessagesBridge(
     IModelProviderRepository providerRepository,
-    ChatClientFactory chatClientFactory)
+    ChatClientFactory chatClientFactory,
+    ILogger<AnthropicMessagesBridge> logger)
 {
     /// <summary>
     /// 处理兼容 Anthropic Messages 协议的对话请求（支持流式 SSE 与非流式 JSON）。
@@ -81,6 +83,14 @@ public sealed class AnthropicMessagesBridge(
             }
             catch (Exception ex)
             {
+                logger.LogWarning(
+                    ex,
+                    "AnthropicMessagesBridge request failed for provider {ProviderId} (model={Model}, stream={Stream}, responseStarted={ResponseStarted}).",
+                    providerId,
+                    effectiveModel,
+                    translated.Stream,
+                    httpContext.Response.HasStarted);
+
                 if (!httpContext.Response.HasStarted)
                 {
                     string safeMessage = ex is ArgumentException or InvalidOperationException
@@ -92,6 +102,29 @@ public sealed class AnthropicMessagesBridge(
                         "api_error",
                         safeMessage,
                         cancellationToken).ConfigureAwait(false);
+                }
+                else
+                {
+                    try
+                    {
+                        await WriteSseEventAsync(
+                            httpContext.Response,
+                            "error",
+                            new
+                            {
+                                type = "error",
+                                error = new
+                                {
+                                    type = "api_error",
+                                    message = "Upstream model provider stream failed.",
+                                },
+                            },
+                            cancellationToken).ConfigureAwait(false);
+                    }
+                    catch
+                    {
+                        // Client connection already closed.
+                    }
                 }
             }
         }
@@ -239,14 +272,11 @@ public sealed class AnthropicMessagesBridge(
             }
         }
 
-        if (root.TryGetProperty("thinking", out JsonElement thinkingProp)
-            && thinkingProp.ValueKind == JsonValueKind.Object
-            && thinkingProp.TryGetProperty("type", out JsonElement typeProp)
-            && string.Equals(typeProp.GetString(), "disabled", StringComparison.OrdinalIgnoreCase))
-        {
-            return new ReasoningOptions { Effort = ReasoningEffort.None };
-        }
-
+        // Anthropic clients (including GitHub Copilot SDK / Claude Code) send
+        // `"thinking": { "type": "disabled" }` on non-thinking or tool-continuation turns
+        // simply to avoid Anthropic extended-thinking blocks. Do NOT translate that into
+        // `ReasoningEffort.None`, because OpenAI Responses / Azure reasoning-only models
+        // (e.g. gpt-6.1-sol, o3, gpt-5) reject `reasoning.effort = "none"` with HTTP 400.
         return null;
     }
 
@@ -322,6 +352,15 @@ public sealed class AnthropicMessagesBridge(
         string modelId,
         CancellationToken cancellationToken)
     {
+        // Pull the first chunk BEFORE committing HTTP 200 SSE headers + `message_start`.
+        // If the upstream provider rejects the request (e.g., HTTP 400/401/429/500),
+        // `Response.HasStarted` stays false and HandleMessagesAsync returns a proper
+        // Anthropic JSON error instead of truncating an HTTP 200 SSE stream.
+        await using IAsyncEnumerator<ChatResponseUpdate> enumerator = chatClient
+            .GetStreamingResponseAsync(translated.Messages, translated.Options, cancellationToken)
+            .GetAsyncEnumerator(cancellationToken);
+        bool hasNext = await enumerator.MoveNextAsync().ConfigureAwait(false);
+
         SseStreamWriter.PrepareHeaders(httpContext.Response);
 
         string messageId = $"msg_{Guid.CreateVersion7():N}";
@@ -356,8 +395,9 @@ public sealed class AnthropicMessagesBridge(
         long inputTokens = 0;
         long outputTokens = 0;
 
-        await foreach (ChatResponseUpdate update in chatClient.GetStreamingResponseAsync(translated.Messages, translated.Options, cancellationToken).ConfigureAwait(false))
+        while (hasNext)
         {
+            ChatResponseUpdate update = enumerator.Current;
             if (update.FinishReason is not null)
             {
                 finishReason = update.FinishReason;
@@ -459,6 +499,8 @@ public sealed class AnthropicMessagesBridge(
                         cancellationToken).ConfigureAwait(false);
                 }
             }
+
+            hasNext = await enumerator.MoveNextAsync().ConfigureAwait(false);
         }
 
         if (openTextBlockIndex is not null)

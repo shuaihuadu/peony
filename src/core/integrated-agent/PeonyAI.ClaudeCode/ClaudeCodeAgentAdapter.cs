@@ -215,6 +215,11 @@ public sealed class ClaudeCodeAgentAdapter(IExternalProcessRunner processRunner)
             args.Add("--permission-mode");
             args.Add("plan");
         }
+        else if (request.ExecutionMode == AgentExecutionMode.AutoHandle)
+        {
+            args.Add("--permission-mode");
+            args.Add("bypassPermissions");
+        }
 
         if (BuildSettingsOverrideJson(request.EnvironmentVariables, request.ReasoningEffort) is { Length: > 0 } settingsJson)
         {
