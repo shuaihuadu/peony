@@ -3,21 +3,48 @@
 namespace PeonyAI;
 
 /// <summary>
-/// 根据任务所选模型提供方，通过 <see cref="IAgentEnvironmentStrategy"/> 策略注册表为外部智能体运行时解析并合并子进程环境变量。
+/// 根据任务所选模型提供方，通过 DI 注册的 <see cref="IAgentEnvironmentStrategy"/> 策略集合为外部智能体运行时解析并合并子进程环境变量。
 /// </summary>
-/// <param name="store">工作空间持久化契约。</param>
-/// <param name="secretStore">进程内模型密钥存储。</param>
-/// <param name="hostEndpoint">本地宿主监听地址与认证令牌。</param>
-/// <param name="strategies">可选的外部运行时环境变量策略集合；为空时使用默认策略。</param>
-/// <param name="connectionResolver">可选的模型连接与短期访问令牌解析器。</param>
-public sealed class ExternalAgentEnvironmentResolver(
-    IModelProviderRepository store,
-    IModelSecretStore secretStore,
-    HostRuntimeEndpoint hostEndpoint,
-    IEnumerable<IAgentEnvironmentStrategy>? strategies = null,
-    ModelConnectionResolver? connectionResolver = null)
+public sealed class ExternalAgentEnvironmentResolver
 {
-    private readonly IReadOnlyList<IAgentEnvironmentStrategy> _strategies = BuildStrategies(store, secretStore, hostEndpoint, strategies, connectionResolver);
+    private readonly IModelProviderRepository _store;
+    private readonly IReadOnlyList<IAgentEnvironmentStrategy> _strategies;
+
+    /// <summary>
+    /// 使用由依赖注入提供的外部运行时环境变量策略集合初始化解析器。
+    /// </summary>
+    /// <param name="store">工作空间模型提供方持久化契约。</param>
+    /// <param name="strategies">已注册的外部运行时环境变量策略集合。</param>
+    [Microsoft.Extensions.DependencyInjection.ActivatorUtilitiesConstructor]
+    public ExternalAgentEnvironmentResolver(
+        IModelProviderRepository store,
+        IEnumerable<IAgentEnvironmentStrategy> strategies)
+    {
+        ArgumentNullException.ThrowIfNull(store);
+        ArgumentNullException.ThrowIfNull(strategies);
+        this._store = store;
+        this._strategies = [.. strategies];
+    }
+
+    /// <summary>
+    /// 使用默认内置策略集合初始化解析器（便于单元测试或独立实例化场景）。
+    /// </summary>
+    /// <param name="store">工作空间模型提供方持久化契约。</param>
+    /// <param name="secretStore">进程内模型密钥存储。</param>
+    /// <param name="hostEndpoint">本地宿主监听地址与认证令牌。</param>
+    /// <param name="strategies">可选的自定义策略集合；非空时优先于内置默认策略匹配。</param>
+    /// <param name="connectionResolver">可选的模型连接与短期访问令牌解析器。</param>
+    public ExternalAgentEnvironmentResolver(
+        IModelProviderRepository store,
+        IModelSecretStore secretStore,
+        HostRuntimeEndpoint hostEndpoint,
+        IEnumerable<IAgentEnvironmentStrategy>? strategies = null,
+        ModelConnectionResolver? connectionResolver = null)
+        : this(
+            store,
+            BuildDefaultStrategies(store, secretStore, hostEndpoint, strategies, connectionResolver))
+    {
+    }
 
     /// <summary>
     /// 为目标外部智能体执行请求解析并合并所需的子进程环境变量。
@@ -43,7 +70,7 @@ public sealed class ExternalAgentEnvironmentResolver(
             return request.EnvironmentVariables;
         }
 
-        IReadOnlyList<ModelProviderConfig> providers = await store.ListModelProvidersAsync(cancellationToken).ConfigureAwait(false);
+        IReadOnlyList<ModelProviderConfig> providers = await this._store.ListModelProvidersAsync(cancellationToken).ConfigureAwait(false);
         // 若任务显式指定了模型提供方，则严格按编号查找；仅在策略要求必选 Peony 模型时自动回退到第一个已启用模型。
         ModelProviderConfig? provider = !string.IsNullOrWhiteSpace(request.ModelProviderId)
             ? providers.FirstOrDefault(p => string.Equals(p.Id, request.ModelProviderId, StringComparison.OrdinalIgnoreCase))
@@ -72,7 +99,7 @@ public sealed class ExternalAgentEnvironmentResolver(
         return resolved;
     }
 
-    private static List<IAgentEnvironmentStrategy> BuildStrategies(
+    private static List<IAgentEnvironmentStrategy> BuildDefaultStrategies(
         IModelProviderRepository store,
         IModelSecretStore secretStore,
         HostRuntimeEndpoint hostEndpoint,
@@ -85,26 +112,10 @@ public sealed class ExternalAgentEnvironmentResolver(
             list.AddRange(customStrategies);
         }
 
-        if (!list.Any(static s => s is ClaudeCodeEnvironmentStrategy))
-        {
-            list.Add(new ClaudeCodeEnvironmentStrategy(secretStore, hostEndpoint, store));
-        }
-
-        if (!list.Any(static s => s is PiAgentEnvironmentStrategy))
-        {
-            list.Add(new PiAgentEnvironmentStrategy(secretStore, hostEndpoint));
-        }
-
-        if (!list.Any(static s => s is GithubCopilotEnvironmentStrategy))
-        {
-            list.Add(new GithubCopilotEnvironmentStrategy(secretStore, hostEndpoint));
-        }
-
-        if (!list.Any(static s => s is CodexEnvironmentStrategy))
-        {
-            list.Add(new CodexEnvironmentStrategy(secretStore, connectionResolver));
-        }
-
+        list.Add(new ClaudeCodeEnvironmentStrategy(secretStore, hostEndpoint, store));
+        list.Add(new PiAgentEnvironmentStrategy(secretStore, hostEndpoint));
+        list.Add(new GithubCopilotEnvironmentStrategy(secretStore, hostEndpoint));
+        list.Add(new CodexEnvironmentStrategy(secretStore, connectionResolver));
         return list;
     }
 }

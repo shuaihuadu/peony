@@ -11,8 +11,6 @@ public sealed class PiAgentEnvironmentStrategy(
     IModelSecretStore secretStore,
     HostRuntimeEndpoint hostEndpoint) : IAgentEnvironmentStrategy
 {
-    private const string LocalBridgeFallbackApiKey = "peony-local-bridge";
-
     /// <inheritdoc />
     public bool AutoFallbackToDefaultProvider => true;
 
@@ -36,28 +34,15 @@ public sealed class PiAgentEnvironmentStrategy(
             return null;
         }
 
+        (string baseUrl, string? apiKey) = AnthropicEndpointResolver.Resolve(provider, secretStore, hostEndpoint);
         Dictionary<string, string> resolved = new(StringComparer.Ordinal)
         {
             ["PEONYAI_PI_MODEL"] = effectiveModel,
+            ["PEONYAI_PI_BASE_URL"] = baseUrl,
         };
-
-        if (provider.ApiFormat == ModelApiFormat.AnthropicMessages
-            && provider.EndpointType != ModelEndpointType.Azure)
+        if (!string.IsNullOrWhiteSpace(apiKey))
         {
-            resolved["PEONYAI_PI_BASE_URL"] = ClaudeMessagesChatClientProvider.NormalizeAnthropicBaseUrl(provider.BaseUrl);
-            string? apiKey = secretStore.GetSecret(provider.Id);
-            if (!string.IsNullOrWhiteSpace(apiKey))
-            {
-                resolved["PEONYAI_PI_API_KEY"] = apiKey;
-            }
-        }
-        else
-        {
-            string hostBase = hostEndpoint.BaseUrl.Trim().TrimEnd('/');
-            resolved["PEONYAI_PI_BASE_URL"] = $"{hostBase}/compat/anthropic/{Uri.EscapeDataString(provider.Id)}";
-            resolved["PEONYAI_PI_API_KEY"] = !string.IsNullOrWhiteSpace(hostEndpoint.HostToken)
-                ? hostEndpoint.HostToken
-                : LocalBridgeFallbackApiKey;
+            resolved["PEONYAI_PI_API_KEY"] = apiKey;
         }
 
         return resolved;

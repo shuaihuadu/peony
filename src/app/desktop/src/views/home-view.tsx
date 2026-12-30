@@ -1,4 +1,4 @@
-import { type CSSProperties, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { keepPreviousData, skipToken, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowUp, BotPlus, ChevronLeft, ChevronRight, Plus, Square } from "lucide-react";
 import { AgentIcon } from "../components/agent-icon";
@@ -10,8 +10,8 @@ import { viewCopy } from "../shared/i18n/view-copy";
 import {
     hostClient,
     HostRequestError,
+    type AgentModelRole,
     type AgentModelSelectionPolicy,
-    type AgentRoleModels,
     type ApprovalAction,
     type ExecutionMode,
     type ReasoningEffort,
@@ -25,57 +25,32 @@ import { ConversationStep } from "./conversation-step";
 import { ConversationTodos } from "./conversation-todos";
 import { ConversationRunSummary } from "./conversation-run-summary";
 import { LogoAnimation } from "./logo-animation";
+import {
+    ModelSelectorPopover,
+    readStoredAgentRoleModels,
+    resolveAgentRoleModelsPayload,
+    writeStoredAgentRoleModels,
+    type AgentRoleSelectionsByAgent,
+    type DraftModelSelection,
+} from "./model-selector-popover";
+import { ReasoningEffortPopover } from "./reasoning-effort-popover";
 import { TaskListRow } from "./task-list-row";
 
 const taskPageSize = 20;
-const claudeRoleModelsStorageKey = "peony.claudeRoleModels.v1";
-
-interface ClaudeRoleModelSelections {
-    auxiliaryProviderId: string | null;
-    subagentProviderId: string | null;
-}
-
-const readStoredClaudeRoleModels = (): ClaudeRoleModelSelections => {
-    if (typeof window === "undefined") {
-        return { auxiliaryProviderId: null, subagentProviderId: null };
-    }
-    try {
-        const raw = window.localStorage.getItem(claudeRoleModelsStorageKey);
-        if (!raw) return { auxiliaryProviderId: null, subagentProviderId: null };
-        const parsed = JSON.parse(raw) as Partial<ClaudeRoleModelSelections>;
-        return {
-            auxiliaryProviderId:
-                typeof parsed.auxiliaryProviderId === "string" &&
-                parsed.auxiliaryProviderId.trim()
-                    ? parsed.auxiliaryProviderId
-                    : null,
-            subagentProviderId:
-                typeof parsed.subagentProviderId === "string" &&
-                parsed.subagentProviderId.trim()
-                    ? parsed.subagentProviderId
-                    : null,
-        };
-    } catch {
-        return { auxiliaryProviderId: null, subagentProviderId: null };
-    }
-};
-
-const writeStoredClaudeRoleModels = (next: ClaudeRoleModelSelections) => {
-    if (typeof window === "undefined") return;
-    try {
-        window.localStorage.setItem(
-            claudeRoleModelsStorageKey,
-            JSON.stringify(next),
-        );
-    } catch {
-        // Ignore storage quota or private-mode errors.
-    }
-};
 
 const normalizeMode = (raw: ExecutionMode | number): ExecutionMode => {
     if (raw === 0 || raw === "PlanOnly") return "PlanOnly";
     if (raw === 2 || raw === "AutoHandle") return "AutoHandle";
     return "AskBeforeEdit";
+};
+
+const FALLBACK_MODEL_POLICY_BY_AGENT: Readonly<
+    Record<string, AgentModelSelectionPolicy>
+> = {
+    antigravity: "RuntimeOnly",
+    codex: "RuntimeOrPeony",
+    "claude-code": "RuntimeOrPeony",
+    "github-copilot": "RuntimeOrPeony",
 };
 
 const normalizeModelPolicy = (
@@ -85,43 +60,7 @@ const normalizeModelPolicy = (
     if (raw === 2 || raw === "RuntimeOnly") return "RuntimeOnly";
     if (raw === 1 || raw === "RuntimeOrPeony") return "RuntimeOrPeony";
     if (raw === 0 || raw === "PeonyOnly") return "PeonyOnly";
-    if (agentId === "antigravity") return "RuntimeOnly";
-    if (
-        agentId === "codex" ||
-        agentId === "claude-code" ||
-        agentId === "github-copilot"
-    ) {
-        return "RuntimeOrPeony";
-    }
-    return "PeonyOnly";
-};
-
-type DraftModelSelection =
-    | { kind: "runtime"; modelId: string | null }
-    | { kind: "peony"; providerId: string }
-    | null;
-
-const REASONING_GRADIENT_STOPS: ReadonlyArray<readonly [number, readonly [number, number, number]]> = [
-    [0, [56, 189, 248]],
-    [0.38, [99, 102, 241]],
-    [0.72, [192, 38, 211]],
-    [1, [249, 115, 22]],
-];
-
-const reasoningColorAt = (progress: number): string => {
-    const clamped = Math.max(0, Math.min(1, progress));
-    for (let i = 0; i < REASONING_GRADIENT_STOPS.length - 1; i++) {
-        const [p0, c0] = REASONING_GRADIENT_STOPS[i];
-        const [p1, c1] = REASONING_GRADIENT_STOPS[i + 1];
-        if (clamped <= p1) {
-            const ratio = p1 === p0 ? 0 : (clamped - p0) / (p1 - p0);
-            const r = Math.round(c0[0] + (c1[0] - c0[0]) * ratio);
-            const g = Math.round(c0[1] + (c1[1] - c0[1]) * ratio);
-            const b = Math.round(c0[2] + (c1[2] - c0[2]) * ratio);
-            return `rgb(${r}, ${g}, ${b})`;
-        }
-    }
-    return "rgb(249, 115, 22)";
+    return FALLBACK_MODEL_POLICY_BY_AGENT[agentId] ?? "PeonyOnly";
 };
 
 export function HomeView() {
@@ -150,7 +89,6 @@ export function HomeView() {
     const [draftAgentId, setDraftAgentId] = useState<string>("peony-agent");
     const [draftModelSelection, setDraftModelSelection] = useState<DraftModelSelection>(null);
     const [draftReasoningEffort, setDraftReasoningEffort] = useState<ReasoningEffort | null>(null);
-    const [draggingReasoningValue, setDraggingReasoningValue] = useState<number | null>(null);
     const [draftMode, setDraftMode] = useState<ExecutionMode>("AskBeforeEdit");
     const [prompt, setPrompt] = useState("");
     const [attachedFiles, setAttachedFiles] = useState<string[]>([]);
@@ -158,12 +96,8 @@ export function HomeView() {
     const [openPopover, setOpenPopover] = useState<
         "folder" | "agent" | "model" | "reasoning" | "mode" | null
     >(null);
-    const [modelPopoverTab, setModelPopoverTab] = useState<"runtime" | "peony">(
-        "runtime",
-    );
-    const [claudeRoleModels, setClaudeRoleModels] =
-        useState<ClaudeRoleModelSelections>(readStoredClaudeRoleModels);
-    const [claudeRoleEditorOpen, setClaudeRoleEditorOpen] = useState(false);
+    const [roleModelsByAgent, setRoleModelsByAgent] =
+        useState<AgentRoleSelectionsByAgent>(readStoredAgentRoleModels);
     const [eventsByTask, setEventsByTask] = useState<
         Record<string, StreamedTaskEvent[]>
     >({});
@@ -501,14 +435,6 @@ export function HomeView() {
                 : [],
         [reasoningOptions, t.home.reasoningDefault],
     );
-    const activeReasoningIndex = Math.max(
-        0,
-        reasoningStops.findIndex(
-            (stop) => stop.value === effectiveReasoningEffort,
-        ),
-    );
-    const activeReasoningLabel =
-        reasoningStops[activeReasoningIndex]?.label ?? t.home.reasoningDefault;
     const activeMode: ExecutionMode = activeTask
         ? normalizeMode(activeTask.executionMode)
         : draftMode;
@@ -723,38 +649,16 @@ export function HomeView() {
                   ? effectiveModelChoice.modelId ?? undefined
                   : undefined;
         const chosenReasoningEffort = effectiveReasoningEffort ?? undefined;
-        const chosenRoleModels: AgentRoleModels | undefined = (() => {
-            if (
-                normalizedActiveAgentId !== "claude-code" ||
-                effectiveModelChoice?.kind !== "peony"
-            ) {
-                return undefined;
-            }
-            const resolved: AgentRoleModels = {};
-            const auxProvider = claudeRoleModels.auxiliaryProviderId
-                ? enabledModelProviders.find(
-                      (p) => p.id === claudeRoleModels.auxiliaryProviderId,
+        const supportedRolesForActiveAgent: ReadonlyArray<AgentModelRole> =
+            agentModelsQuery.data?.supportedModelRoles ?? [];
+        const chosenRoleModels =
+            effectiveModelChoice?.kind === "peony"
+                ? resolveAgentRoleModelsPayload(
+                      supportedRolesForActiveAgent,
+                      roleModelsByAgent[normalizedActiveAgentId],
+                      enabledModelProviders,
                   )
                 : undefined;
-            if (auxProvider) {
-                resolved.auxiliary = {
-                    providerId: auxProvider.id,
-                    modelId: auxProvider.defaultModel,
-                };
-            }
-            const subProvider = claudeRoleModels.subagentProviderId
-                ? enabledModelProviders.find(
-                      (p) => p.id === claudeRoleModels.subagentProviderId,
-                  )
-                : undefined;
-            if (subProvider) {
-                resolved.subagent = {
-                    providerId: subProvider.id,
-                    modelId: subProvider.defaultModel,
-                };
-            }
-            return Object.keys(resolved).length > 0 ? resolved : undefined;
-        })();
         const filesToSend = attachedFiles.length > 0 ? attachedFiles : undefined;
         try {
             if (!activeTask) {
@@ -1523,445 +1427,82 @@ export function HomeView() {
                                     )}
                                 </div>
 
-                                {showModelSelector && (() => {
-                                    const hasBothModelTabs =
-                                        allowsRuntimeModels && allowsPeonyModels;
-                                    const activeModelTab: "runtime" | "peony" =
-                                        hasBothModelTabs
-                                            ? modelPopoverTab
-                                            : allowsRuntimeModels
-                                              ? "runtime"
-                                              : "peony";
-                                    const isClaudeCode =
-                                        normalizedActiveAgentId === "claude-code";
-                                    const activeAuxProvider =
-                                        claudeRoleModels.auxiliaryProviderId
-                                            ? enabledModelProviders.find(
-                                                  (p) =>
-                                                      p.id ===
-                                                      claudeRoleModels.auxiliaryProviderId,
-                                              ) ?? null
-                                            : null;
-                                    const activeSubProvider =
-                                        claudeRoleModels.subagentProviderId
-                                            ? enabledModelProviders.find(
-                                                  (p) =>
-                                                      p.id ===
-                                                      claudeRoleModels.subagentProviderId,
-                                              ) ?? null
-                                            : null;
-                                    const activeClaudeRoleCount =
-                                        isClaudeCode &&
-                                        effectiveModelChoice?.kind === "peony"
-                                            ? (activeAuxProvider ? 1 : 0) +
-                                              (activeSubProvider ? 1 : 0)
-                                            : 0;
-                                    const claudeRoleSummaryParts: string[] = [];
-                                    if (activeAuxProvider) {
-                                        claudeRoleSummaryParts.push(
-                                            `${t.home.claudeRoleAuxiliary}: ${activeAuxProvider.defaultModel}`,
-                                        );
-                                    }
-                                    if (activeSubProvider) {
-                                        claudeRoleSummaryParts.push(
-                                            `${t.home.claudeRoleSubagent}: ${activeSubProvider.defaultModel}`,
-                                        );
-                                    }
-                                    const updateClaudeRoleModel = (
-                                        slot:
-                                            | "auxiliaryProviderId"
-                                            | "subagentProviderId",
-                                        value: string,
-                                    ) => {
-                                        const next: ClaudeRoleModelSelections = {
-                                            ...claudeRoleModels,
-                                            [slot]: value || null,
-                                        };
-                                        setClaudeRoleModels(next);
-                                        writeStoredClaudeRoleModels(next);
-                                    };
-                                    return (
-                                        <div
-                                            className="popover-anchor"
-                                            onClick={(e) => e.stopPropagation()}
-                                        >
-                                            <button
-                                                className="pill-btn"
-                                                type="button"
-                                                onClick={() => {
-                                                    if (openPopover === "model") {
-                                                        setOpenPopover(null);
-                                                        return;
-                                                    }
-                                                    setModelPopoverTab(
-                                                        effectiveModelChoice?.kind ===
-                                                            "peony"
-                                                            ? "peony"
-                                                            : "runtime",
-                                                    );
-                                                    setOpenPopover("model");
-                                                }}
-                                            >
-                                                <span>
-                                                    {activeModelButtonLabel}
-                                                </span>
-                                                {activeClaudeRoleCount > 0 && (
-                                                    <span className="pill-role-badge">
-                                                        +{activeClaudeRoleCount}
-                                                    </span>
-                                                )}
-                                            </button>
-                                            {openPopover === "model" && (
-                                                <div className="popover model-popover">
-                                                    {hasBothModelTabs && (
-                                                        <div
-                                                            className="model-popover-tabs"
-                                                            role="tablist"
-                                                        >
-                                                            <button
-                                                                type="button"
-                                                                role="tab"
-                                                                aria-selected={
-                                                                    activeModelTab ===
-                                                                    "runtime"
-                                                                }
-                                                                className={`model-popover-tab ${activeModelTab === "runtime" ? "active" : ""}`}
-                                                                onClick={() =>
-                                                                    setModelPopoverTab(
-                                                                        "runtime",
-                                                                    )
-                                                                }
-                                                            >
-                                                                {activeAgent?.name ??
-                                                                    t.home
-                                                                        .runtimeModelsGroup}
-                                                            </button>
-                                                            <button
-                                                                type="button"
-                                                                role="tab"
-                                                                aria-selected={
-                                                                    activeModelTab ===
-                                                                    "peony"
-                                                                }
-                                                                className={`model-popover-tab ${activeModelTab === "peony" ? "active" : ""}`}
-                                                                onClick={() =>
-                                                                    setModelPopoverTab(
-                                                                        "peony",
-                                                                    )
-                                                                }
-                                                            >
-                                                                {
-                                                                    t.home
-                                                                        .peonyModelsGroup
-                                                                }
-                                                            </button>
-                                                        </div>
-                                                    )}
-
-                                                    <div className="model-popover-list">
-                                                        {activeModelTab ===
-                                                        "runtime" ? (
-                                                            runtimeModels.length >
-                                                            0 ? (
-                                                                runtimeModels.map(
-                                                                    (model) => (
-                                                                        <button
-                                                                            key={`runtime:${model.id}`}
-                                                                            className={`popover-item ${effectiveModelChoice?.kind === "runtime" && effectiveModelChoice.modelId === model.id ? "selected" : ""}`}
-                                                                            type="button"
-                                                                            onClick={() => {
-                                                                                setDraftModelSelection(
-                                                                                    {
-                                                                                        kind: "runtime",
-                                                                                        modelId:
-                                                                                            model.id,
-                                                                                    },
-                                                                                );
-                                                                                setOpenPopover(
-                                                                                    null,
-                                                                                );
-                                                                            }}
-                                                                        >
-                                                                            <span className="popover-item-title">
-                                                                                {model.displayName ||
-                                                                                    model.id}
-                                                                            </span>
-                                                                            {model.description && (
-                                                                                <span className="popover-item-desc">
-                                                                                    {
-                                                                                        model.description
-                                                                                    }
-                                                                                </span>
-                                                                            )}
-                                                                        </button>
-                                                                    ),
-                                                                )
-                                                            ) : (
-                                                                <button
-                                                                    className={`popover-item ${effectiveModelChoice?.kind === "runtime" && effectiveModelChoice.modelId === null ? "selected" : ""}`}
-                                                                    type="button"
-                                                                    onClick={() => {
-                                                                        setDraftModelSelection(
-                                                                            {
-                                                                                kind: "runtime",
-                                                                                modelId:
-                                                                                    null,
-                                                                            },
-                                                                        );
-                                                                        setOpenPopover(
-                                                                            null,
-                                                                        );
-                                                                    }}
-                                                                >
-                                                                    <span className="popover-item-title">
-                                                                        {
-                                                                            t
-                                                                                .home
-                                                                                .runtimeDefaultModel
-                                                                        }
-                                                                    </span>
-                                                                </button>
-                                                            )
-                                                        ) : enabledModelProviders.length >
-                                                          0 ? (
-                                                            enabledModelProviders.map(
-                                                                (provider) => (
-                                                                    <button
-                                                                        key={
-                                                                            provider.id
-                                                                        }
-                                                                        className={`popover-item ${effectiveModelChoice?.kind === "peony" && effectiveModelChoice.provider.id === provider.id ? "selected" : ""}`}
-                                                                        type="button"
-                                                                        onClick={() => {
-                                                                            setDraftModelSelection(
-                                                                                {
-                                                                                    kind: "peony",
-                                                                                    providerId:
-                                                                                        provider.id,
-                                                                                },
-                                                                            );
-                                                                            setOpenPopover(
-                                                                                null,
-                                                                            );
-                                                                        }}
-                                                                    >
-                                                                        <span className="popover-item-title">
-                                                                            {
-                                                                                provider.defaultModel
-                                                                            }
-                                                                        </span>
-                                                                        <span className="popover-item-desc">
-                                                                            {
-                                                                                provider.name
-                                                                            }
-                                                                        </span>
-                                                                    </button>
-                                                                ),
-                                                            )
-                                                        ) : (
-                                                            <div className="model-popover-empty">
-                                                                {
-                                                                    t.home
-                                                                        .noCustomModels
-                                                                }
-                                                            </div>
-                                                        )}
-                                                    </div>
-
-                                                    {allowsPeonyModels &&
-                                                        activeModelTab ===
-                                                            "peony" && (
-                                                            <>
-                                                                {isClaudeCode &&
-                                                                    enabledModelProviders.length >
-                                                                        0 && (
-                                                                        <>
-                                                                            <div className="popover-divider" />
-                                                                            <div className="model-popover-roles">
-                                                                                <div className="model-popover-roles-head">
-                                                                                    <span className="model-popover-roles-hint">
-                                                                                        {claudeRoleSummaryParts.length >
-                                                                                        0
-                                                                                            ? claudeRoleSummaryParts.join(
-                                                                                                  " · ",
-                                                                                              )
-                                                                                            : t
-                                                                                                  .home
-                                                                                                  .claudeRoleHint}
-                                                                                    </span>
-                                                                                    <button
-                                                                                        type="button"
-                                                                                        className="model-popover-roles-toggle"
-                                                                                        onClick={() =>
-                                                                                            setClaudeRoleEditorOpen(
-                                                                                                (
-                                                                                                    prev,
-                                                                                                ) =>
-                                                                                                    !prev,
-                                                                                            )
-                                                                                        }
-                                                                                    >
-                                                                                        {claudeRoleEditorOpen
-                                                                                            ? t
-                                                                                                  .home
-                                                                                                  .claudeRoleCollapse
-                                                                                            : t
-                                                                                                  .home
-                                                                                                  .claudeRoleCustomize}
-                                                                                    </button>
-                                                                                </div>
-                                                                                {claudeRoleEditorOpen && (
-                                                                                    <div className="model-popover-roles-grid">
-                                                                                        <label className="model-popover-role-row">
-                                                                                            <span className="model-popover-role-label">
-                                                                                                {
-                                                                                                    t
-                                                                                                        .home
-                                                                                                        .claudeRoleAuxiliary
-                                                                                                }
-                                                                                            </span>
-                                                                                            <select
-                                                                                                className="model-popover-role-select"
-                                                                                                value={
-                                                                                                    activeAuxProvider?.id ??
-                                                                                                    ""
-                                                                                                }
-                                                                                                onChange={(
-                                                                                                    e,
-                                                                                                ) =>
-                                                                                                    updateClaudeRoleModel(
-                                                                                                        "auxiliaryProviderId",
-                                                                                                        e
-                                                                                                            .target
-                                                                                                            .value,
-                                                                                                    )
-                                                                                                }
-                                                                                            >
-                                                                                                <option value="">
-                                                                                                    {
-                                                                                                        t
-                                                                                                            .home
-                                                                                                            .claudeRoleFollowMain
-                                                                                                    }
-                                                                                                </option>
-                                                                                                {enabledModelProviders.map(
-                                                                                                    (
-                                                                                                        provider,
-                                                                                                    ) => (
-                                                                                                        <option
-                                                                                                            key={
-                                                                                                                provider.id
-                                                                                                            }
-                                                                                                            value={
-                                                                                                                provider.id
-                                                                                                            }
-                                                                                                        >
-                                                                                                            {
-                                                                                                                provider.defaultModel
-                                                                                                            }{" "}
-                                                                                                            (
-                                                                                                            {
-                                                                                                                provider.name
-                                                                                                            }
-                                                                                                            )
-                                                                                                        </option>
-                                                                                                    ),
-                                                                                                )}
-                                                                                            </select>
-                                                                                        </label>
-                                                                                        <label className="model-popover-role-row">
-                                                                                            <span className="model-popover-role-label">
-                                                                                                {
-                                                                                                    t
-                                                                                                        .home
-                                                                                                        .claudeRoleSubagent
-                                                                                                }
-                                                                                            </span>
-                                                                                            <select
-                                                                                                className="model-popover-role-select"
-                                                                                                value={
-                                                                                                    activeSubProvider?.id ??
-                                                                                                    ""
-                                                                                                }
-                                                                                                onChange={(
-                                                                                                    e,
-                                                                                                ) =>
-                                                                                                    updateClaudeRoleModel(
-                                                                                                        "subagentProviderId",
-                                                                                                        e
-                                                                                                            .target
-                                                                                                            .value,
-                                                                                                    )
-                                                                                                }
-                                                                                            >
-                                                                                                <option value="">
-                                                                                                    {
-                                                                                                        t
-                                                                                                            .home
-                                                                                                            .claudeRoleFollowMain
-                                                                                                    }
-                                                                                                </option>
-                                                                                                {enabledModelProviders.map(
-                                                                                                    (
-                                                                                                        provider,
-                                                                                                    ) => (
-                                                                                                        <option
-                                                                                                            key={
-                                                                                                                provider.id
-                                                                                                            }
-                                                                                                            value={
-                                                                                                                provider.id
-                                                                                                            }
-                                                                                                        >
-                                                                                                            {
-                                                                                                                provider.defaultModel
-                                                                                                            }{" "}
-                                                                                                            (
-                                                                                                            {
-                                                                                                                provider.name
-                                                                                                            }
-                                                                                                            )
-                                                                                                        </option>
-                                                                                                    ),
-                                                                                                )}
-                                                                                            </select>
-                                                                                        </label>
-                                                                                    </div>
-                                                                                )}
-                                                                            </div>
-                                                                        </>
-                                                                    )}
-                                                                <div className="popover-divider" />
-                                                                <button
-                                                                    className="popover-item"
-                                                                    type="button"
-                                                                    onClick={() => {
-                                                                        setOpenPopover(
-                                                                            null,
-                                                                        );
-                                                                        setActiveView(
-                                                                            "settings",
-                                                                        );
-                                                                        setSettingsSection(
-                                                                            "models",
-                                                                        );
-                                                                    }}
-                                                                >
-                                                                    <span className="popover-item-title">
-                                                                        {
-                                                                            t
-                                                                                .home
-                                                                                .manageModels
-                                                                        }
-                                                                    </span>
-                                                                </button>
-                                                            </>
-                                                        )}
-                                                </div>
-                                            )}
-                                        </div>
-                                    );
-                                })()}
+                                {showModelSelector && (
+                                    <ModelSelectorPopover
+                                        isOpen={openPopover === "model"}
+                                        onOpenChange={(open) =>
+                                            setOpenPopover(open ? "model" : null)
+                                        }
+                                        activeAgentName={activeAgent?.name}
+                                        allowsRuntimeModels={allowsRuntimeModels}
+                                        allowsPeonyModels={allowsPeonyModels}
+                                        runtimeModels={runtimeModels}
+                                        enabledModelProviders={
+                                            enabledModelProviders
+                                        }
+                                        effectiveModelChoice={
+                                            effectiveModelChoice
+                                        }
+                                        activeModelButtonLabel={
+                                            activeModelButtonLabel
+                                        }
+                                        supportedModelRoles={
+                                            agentModelsQuery.data
+                                                ?.supportedModelRoles ?? []
+                                        }
+                                        roleSelections={
+                                            roleModelsByAgent[
+                                                normalizedActiveAgentId
+                                            ]
+                                        }
+                                        onRoleSelectionChange={(
+                                            role,
+                                            providerId,
+                                        ) => {
+                                            const next: AgentRoleSelectionsByAgent =
+                                                {
+                                                    ...roleModelsByAgent,
+                                                    [normalizedActiveAgentId]: {
+                                                        ...(roleModelsByAgent[
+                                                            normalizedActiveAgentId
+                                                        ] ?? {}),
+                                                        [role]: providerId,
+                                                    },
+                                                };
+                                            setRoleModelsByAgent(next);
+                                            writeStoredAgentRoleModels(next);
+                                        }}
+                                        onSelectModel={setDraftModelSelection}
+                                        onManageModels={() => {
+                                            setActiveView("settings");
+                                            setSettingsSection("models");
+                                        }}
+                                        labels={{
+                                            runtimeModelsGroup:
+                                                t.home.runtimeModelsGroup,
+                                            peonyModelsGroup:
+                                                t.home.peonyModelsGroup,
+                                            runtimeDefaultModel:
+                                                t.home.runtimeDefaultModel,
+                                            noCustomModels:
+                                                t.home.noCustomModels,
+                                            manageModels: t.home.manageModels,
+                                            roleHint: t.home.claudeRoleHint,
+                                            roleCustomize:
+                                                t.home.claudeRoleCustomize,
+                                            roleCollapse:
+                                                t.home.claudeRoleCollapse,
+                                            roleFollowMain:
+                                                t.home.claudeRoleFollowMain,
+                                            roleLabels: {
+                                                auxiliary:
+                                                    t.home.claudeRoleAuxiliary,
+                                                subagent:
+                                                    t.home.claudeRoleSubagent,
+                                            },
+                                        }}
+                                    />
+                                )}
 
                                 <div
                                     className="popover-anchor"
@@ -2021,279 +1562,18 @@ export function HomeView() {
                             </div>
 
                             <div className="composer-submit">
-                                {reasoningStops.length > 0 && (() => {
-                                    const maxIndex = Math.max(
-                                        1,
-                                        reasoningStops.length - 1,
-                                    );
-                                    const isDragging =
-                                        draggingReasoningValue !== null;
-                                    const sliderValue =
-                                        draggingReasoningValue ??
-                                        activeReasoningIndex;
-                                    const progress = Math.max(
-                                        0,
-                                        Math.min(1, sliderValue / maxIndex),
-                                    );
-                                    const activeColor =
-                                        reasoningColorAt(progress);
-                                    const isColored =
-                                        effectiveReasoningEffort !== null ||
-                                        (isDragging && progress > 0.02);
-                                    const activeHint =
-                                        t.home.reasoningHints[
-                                            effectiveReasoningEffort ?? "default"
-                                        ];
-                                    return (
-                                        <div
-                                            className="popover-anchor"
-                                            onClick={(e) => e.stopPropagation()}
-                                        >
-                                            <button
-                                                className={`pill-btn reasoning-trigger-btn ${effectiveReasoningEffort ? "is-active" : ""}`}
-                                                type="button"
-                                                aria-expanded={
-                                                    openPopover === "reasoning"
-                                                }
-                                                title={`${t.home.reasoningTitle}: ${activeReasoningLabel}`}
-                                                style={
-                                                    effectiveReasoningEffort
-                                                        ? ({
-                                                              "--reasoning-color":
-                                                                  activeColor,
-                                                          } as CSSProperties)
-                                                        : undefined
-                                                }
-                                                onClick={() => {
-                                                    setDraggingReasoningValue(
-                                                        null,
-                                                    );
-                                                    setOpenPopover(
-                                                        openPopover ===
-                                                            "reasoning"
-                                                            ? null
-                                                            : "reasoning",
-                                                    );
-                                                }}
-                                            >
-                                                <span>
-                                                    {`${t.home.reasoningLabel} · ${activeReasoningLabel}`}
-                                                </span>
-                                            </button>
-                                            {openPopover === "reasoning" && (
-                                                <div
-                                                    className={`popover popover-right reasoning-popover ${isColored ? "is-active" : ""} ${isDragging ? "is-dragging" : ""}`}
-                                                    style={
-                                                        {
-                                                            "--reasoning-level":
-                                                                String(progress),
-                                                            "--reasoning-color":
-                                                                activeColor,
-                                                        } as CSSProperties
-                                                    }
-                                                >
-                                                    <div className="reasoning-popover-head">
-                                                        <span className="reasoning-popover-title">
-                                                            {
-                                                                t.home
-                                                                    .reasoningTitle
-                                                            }
-                                                        </span>
-                                                        <div className="reasoning-popover-meta">
-                                                            <span
-                                                                className="reasoning-wave"
-                                                                aria-hidden="true"
-                                                            >
-                                                                <i />
-                                                                <i />
-                                                                <i />
-                                                                <i />
-                                                                <i />
-                                                            </span>
-                                                            <span
-                                                                key={
-                                                                    activeReasoningLabel
-                                                                }
-                                                                className="reasoning-level-badge"
-                                                            >
-                                                                {
-                                                                    activeReasoningLabel
-                                                                }
-                                                            </span>
-                                                        </div>
-                                                    </div>
-
-                                                    <div className="reasoning-slider-wrap">
-                                                        <div
-                                                            className="reasoning-slider-glow"
-                                                            aria-hidden="true"
-                                                        />
-                                                        <div
-                                                            className="reasoning-track-bg"
-                                                            aria-hidden="true"
-                                                        >
-                                                            <div className="reasoning-track-fill" />
-                                                            <div className="reasoning-track-thumb" />
-                                                        </div>
-                                                        <input
-                                                            className="reasoning-slider-input"
-                                                            type="range"
-                                                            min={0}
-                                                            max={
-                                                                reasoningStops.length -
-                                                                1
-                                                            }
-                                                            step="any"
-                                                            value={sliderValue}
-                                                            aria-label={
-                                                                t.home
-                                                                    .reasoningTitle
-                                                            }
-                                                            aria-valuetext={
-                                                                activeReasoningLabel
-                                                            }
-                                                            onChange={(e) => {
-                                                                const raw =
-                                                                    Number(
-                                                                        e.target
-                                                                            .value,
-                                                                    );
-                                                                setDraggingReasoningValue(
-                                                                    raw,
-                                                                );
-                                                                const snapped =
-                                                                    Math.round(
-                                                                        raw,
-                                                                    );
-                                                                setDraftReasoningEffort(
-                                                                    reasoningStops[
-                                                                        snapped
-                                                                    ]?.value ??
-                                                                        null,
-                                                                );
-                                                            }}
-                                                            onPointerUp={() =>
-                                                                setDraggingReasoningValue(
-                                                                    null,
-                                                                )
-                                                            }
-                                                            onPointerCancel={() =>
-                                                                setDraggingReasoningValue(
-                                                                    null,
-                                                                )
-                                                            }
-                                                            onBlur={() =>
-                                                                setDraggingReasoningValue(
-                                                                    null,
-                                                                )
-                                                            }
-                                                            onKeyDown={(e) => {
-                                                                let nextIndex:
-                                                                    | number
-                                                                    | null =
-                                                                    null;
-                                                                if (
-                                                                    e.key ===
-                                                                        "ArrowRight" ||
-                                                                    e.key ===
-                                                                        "ArrowUp"
-                                                                ) {
-                                                                    nextIndex =
-                                                                        Math.min(
-                                                                            reasoningStops.length -
-                                                                                1,
-                                                                            activeReasoningIndex +
-                                                                                1,
-                                                                        );
-                                                                } else if (
-                                                                    e.key ===
-                                                                        "ArrowLeft" ||
-                                                                    e.key ===
-                                                                        "ArrowDown"
-                                                                ) {
-                                                                    nextIndex =
-                                                                        Math.max(
-                                                                            0,
-                                                                            activeReasoningIndex -
-                                                                                1,
-                                                                        );
-                                                                } else if (
-                                                                    e.key ===
-                                                                    "Home"
-                                                                ) {
-                                                                    nextIndex = 0;
-                                                                } else if (
-                                                                    e.key ===
-                                                                    "End"
-                                                                ) {
-                                                                    nextIndex =
-                                                                        reasoningStops.length -
-                                                                        1;
-                                                                }
-                                                                if (
-                                                                    nextIndex !==
-                                                                    null
-                                                                ) {
-                                                                    e.preventDefault();
-                                                                    setDraggingReasoningValue(
-                                                                        null,
-                                                                    );
-                                                                    setDraftReasoningEffort(
-                                                                        reasoningStops[
-                                                                            nextIndex
-                                                                        ]
-                                                                            ?.value ??
-                                                                            null,
-                                                                    );
-                                                                }
-                                                            }}
-                                                        />
-                                                    </div>
-
-                                                    <div className="reasoning-stops">
-                                                        {reasoningStops.map(
-                                                            (stop, idx) => (
-                                                                <button
-                                                                    key={
-                                                                        stop.value ??
-                                                                        "default"
-                                                                    }
-                                                                    type="button"
-                                                                    className={`reasoning-stop-btn ${idx === activeReasoningIndex ? "selected" : ""} ${idx <= activeReasoningIndex && isColored ? "reached" : ""}`}
-                                                                    onClick={() => {
-                                                                        setDraggingReasoningValue(
-                                                                            null,
-                                                                        );
-                                                                        setDraftReasoningEffort(
-                                                                            stop.value,
-                                                                        );
-                                                                    }}
-                                                                >
-                                                                    <span
-                                                                        className="reasoning-stop-dot"
-                                                                        aria-hidden="true"
-                                                                    />
-                                                                    <span>
-                                                                        {
-                                                                            stop.label
-                                                                        }
-                                                                    </span>
-                                                                </button>
-                                                            ),
-                                                        )}
-                                                    </div>
-
-                                                    <p
-                                                        key={activeHint}
-                                                        className="reasoning-hint"
-                                                    >
-                                                        {activeHint}
-                                                    </p>
-                                                </div>
-                                            )}
-                                        </div>
-                                    );
-                                })()}
+                                <ReasoningEffortPopover
+                                    isOpen={openPopover === "reasoning"}
+                                    onOpenChange={(open) =>
+                                        setOpenPopover(open ? "reasoning" : null)
+                                    }
+                                    stops={reasoningStops}
+                                    effectiveEffort={effectiveReasoningEffort}
+                                    onSelectEffort={setDraftReasoningEffort}
+                                    label={t.home.reasoningLabel}
+                                    title={t.home.reasoningTitle}
+                                    hints={t.home.reasoningHints}
+                                />
                                 {activeTask && isExecuting ? (
                                     <button className="send-btn" type="button" title={t.common.stop}
                                         aria-label={t.common.stop} disabled={stopping}

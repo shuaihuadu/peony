@@ -11,8 +11,6 @@ public sealed class GithubCopilotEnvironmentStrategy(
     IModelSecretStore secretStore,
     HostRuntimeEndpoint hostEndpoint) : IAgentEnvironmentStrategy
 {
-    private const string LocalBridgeFallbackApiKey = "peony-local-bridge";
-
     /// <inheritdoc />
     public bool CanHandle(string agentId) =>
         string.Equals(agentId, "github-copilot", StringComparison.OrdinalIgnoreCase);
@@ -23,24 +21,14 @@ public sealed class GithubCopilotEnvironmentStrategy(
         ArgumentNullException.ThrowIfNull(provider);
         ArgumentNullException.ThrowIfNull(request);
 
-        Dictionary<string, string> resolved = new(StringComparer.Ordinal);
-        if (provider.ApiFormat == ModelApiFormat.AnthropicMessages
-            && provider.EndpointType != ModelEndpointType.Azure)
+        (string baseUrl, string? apiKey) = AnthropicEndpointResolver.Resolve(provider, secretStore, hostEndpoint);
+        Dictionary<string, string> resolved = new(StringComparer.Ordinal)
         {
-            resolved["PEONYAI_COPILOT_BASE_URL"] = ClaudeMessagesChatClientProvider.NormalizeAnthropicBaseUrl(provider.BaseUrl);
-            string? apiKey = secretStore.GetSecret(provider.Id);
-            if (!string.IsNullOrWhiteSpace(apiKey))
-            {
-                resolved["PEONYAI_COPILOT_API_KEY"] = apiKey;
-            }
-        }
-        else
+            ["PEONYAI_COPILOT_BASE_URL"] = baseUrl,
+        };
+        if (!string.IsNullOrWhiteSpace(apiKey))
         {
-            string hostBase = hostEndpoint.BaseUrl.Trim().TrimEnd('/');
-            resolved["PEONYAI_COPILOT_BASE_URL"] = $"{hostBase}/compat/anthropic/{Uri.EscapeDataString(provider.Id)}";
-            resolved["PEONYAI_COPILOT_API_KEY"] = !string.IsNullOrWhiteSpace(hostEndpoint.HostToken)
-                ? hostEndpoint.HostToken
-                : LocalBridgeFallbackApiKey;
+            resolved["PEONYAI_COPILOT_API_KEY"] = apiKey;
         }
 
         return resolved;

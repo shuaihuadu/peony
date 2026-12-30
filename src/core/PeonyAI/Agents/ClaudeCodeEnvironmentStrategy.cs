@@ -14,7 +14,18 @@ public sealed class ClaudeCodeEnvironmentStrategy(
     HostRuntimeEndpoint hostEndpoint,
     IModelProviderRepository? providerRepository = null) : IAgentEnvironmentStrategy
 {
-    private const string LocalBridgeFallbackApiKey = "peony-local-bridge";
+    private static readonly string[] primarySyncEnvKeys =
+    [
+        "ANTHROPIC_MODEL",
+        "ANTHROPIC_DEFAULT_OPUS_MODEL",
+        "ANTHROPIC_DEFAULT_SONNET_MODEL",
+    ];
+
+    private static readonly (string RoleKey, string[] EnvKeys)[] roleSlotBindings =
+    [
+        (AgentModelRoles.Auxiliary, ["ANTHROPIC_SMALL_FAST_MODEL", "ANTHROPIC_DEFAULT_HAIKU_MODEL"]),
+        (AgentModelRoles.Subagent, ["CLAUDE_CODE_SUBAGENT_MODEL"]),
+    ];
 
     /// <inheritdoc />
     public bool CanHandle(string agentId)
@@ -57,18 +68,21 @@ public sealed class ClaudeCodeEnvironmentStrategy(
             ? request.ModelId.Trim()
             : provider.DefaultModel.Trim();
 
-        (string? auxiliaryValue, bool auxiliaryCrossProvider) = ResolveRoleSlot(
-            provider,
-            request.RoleModels,
-            AgentModelRoles.Auxiliary,
-            allProviders);
-        (string? subagentValue, bool subagentCrossProvider) = ResolveRoleSlot(
-            provider,
-            request.RoleModels,
-            AgentModelRoles.Subagent,
-            allProviders);
-
-        bool requiresLocalBridge = auxiliaryCrossProvider || subagentCrossProvider;
+        bool requiresLocalBridge = false;
+        Dictionary<string, string> roleEnvOverrides = new(StringComparer.Ordinal);
+        foreach ((string roleKey, string[] envKeys) in roleSlotBindings)
+        {
+            (string? slotValue, bool crossProvider) = ResolveRoleSlot(provider, request.RoleModels, roleKey, allProviders);
+            requiresLocalBridge |= crossProvider;
+            string? resolvedValue = slotValue ?? (string.IsNullOrWhiteSpace(effectiveModel) ? null : effectiveModel);
+            if (!string.IsNullOrWhiteSpace(resolvedValue))
+            {
+                foreach (string envKey in envKeys)
+                {
+                    roleEnvOverrides[envKey] = resolvedValue;
+                }
+            }
+        }
 
         Dictionary<string, string> resolved = new(StringComparer.Ordinal)
         {
@@ -79,58 +93,36 @@ public sealed class ClaudeCodeEnvironmentStrategy(
             ["ANTHROPIC_FOUNDRY_RESOURCE"] = string.Empty,
         };
 
-        switch (provider.ApiFormat)
+        if (provider.ApiFormat is not (ModelApiFormat.AnthropicMessages
+            or ModelApiFormat.OpenAIChatCompletions
+            or ModelApiFormat.OpenAIResponses
+            or ModelApiFormat.GeminiGenerateContent))
         {
-            case ModelApiFormat.AnthropicMessages when provider.EndpointType != ModelEndpointType.Azure && !requiresLocalBridge:
-            {
-                resolved["ANTHROPIC_BASE_URL"] = ClaudeMessagesChatClientProvider.NormalizeAnthropicBaseUrl(provider.BaseUrl);
-                string? apiKey = secretStore.GetSecret(provider.Id);
-                if (!string.IsNullOrWhiteSpace(apiKey))
-                {
-                    resolved["ANTHROPIC_API_KEY"] = apiKey;
-                }
+            return null;
+        }
 
-                break;
-            }
-
-            case ModelApiFormat.OpenAIChatCompletions:
-            case ModelApiFormat.OpenAIResponses:
-            case ModelApiFormat.AnthropicMessages:
-            case ModelApiFormat.GeminiGenerateContent:
-            {
-                string hostBase = hostEndpoint.BaseUrl.Trim().TrimEnd('/');
-                resolved["ANTHROPIC_BASE_URL"] = $"{hostBase}/compat/anthropic/{Uri.EscapeDataString(provider.Id)}";
-                resolved["ANTHROPIC_API_KEY"] = !string.IsNullOrWhiteSpace(hostEndpoint.HostToken)
-                    ? hostEndpoint.HostToken
-                    : LocalBridgeFallbackApiKey;
-                break;
-            }
-
-            default:
-                return null;
+        (string baseUrl, string? apiKey) = AnthropicEndpointResolver.Resolve(
+            provider,
+            secretStore,
+            hostEndpoint,
+            requiresLocalBridge);
+        resolved["ANTHROPIC_BASE_URL"] = baseUrl;
+        if (!string.IsNullOrWhiteSpace(apiKey))
+        {
+            resolved["ANTHROPIC_API_KEY"] = apiKey;
         }
 
         if (!string.IsNullOrWhiteSpace(effectiveModel))
         {
-            resolved["ANTHROPIC_MODEL"] = effectiveModel;
-            resolved["ANTHROPIC_DEFAULT_OPUS_MODEL"] = effectiveModel;
-            resolved["ANTHROPIC_DEFAULT_SONNET_MODEL"] = effectiveModel;
-            resolved["ANTHROPIC_SMALL_FAST_MODEL"] = auxiliaryValue ?? effectiveModel;
-            resolved["ANTHROPIC_DEFAULT_HAIKU_MODEL"] = auxiliaryValue ?? effectiveModel;
-            resolved["CLAUDE_CODE_SUBAGENT_MODEL"] = subagentValue ?? effectiveModel;
+            foreach (string envKey in primarySyncEnvKeys)
+            {
+                resolved[envKey] = effectiveModel;
+            }
         }
-        else
-        {
-            if (!string.IsNullOrWhiteSpace(auxiliaryValue))
-            {
-                resolved["ANTHROPIC_SMALL_FAST_MODEL"] = auxiliaryValue;
-                resolved["ANTHROPIC_DEFAULT_HAIKU_MODEL"] = auxiliaryValue;
-            }
 
-            if (!string.IsNullOrWhiteSpace(subagentValue))
-            {
-                resolved["CLAUDE_CODE_SUBAGENT_MODEL"] = subagentValue;
-            }
+        foreach (KeyValuePair<string, string> pair in roleEnvOverrides)
+        {
+            resolved[pair.Key] = pair.Value;
         }
 
         return resolved;

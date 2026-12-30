@@ -27,6 +27,10 @@ public sealed class ClaudeCodeAgentAdapter(IExternalProcessRunner processRunner)
         [AgentReasoningEffort.Low, AgentReasoningEffort.Medium, AgentReasoningEffort.High, AgentReasoningEffort.ExtraHigh];
 
     /// <inheritdoc />
+    public IReadOnlyList<string> SupportedModelRoles =>
+        [AgentModelRoles.Auxiliary, AgentModelRoles.Subagent];
+
+    /// <inheritdoc />
     public Task<IReadOnlyList<AgentRuntimeModelInfo>> ListRuntimeModelsAsync(CancellationToken cancellationToken = default)
     {
         try

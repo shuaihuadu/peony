@@ -18,6 +18,12 @@ public interface IRuntimeModelCatalogProvider
     IReadOnlyList<AgentReasoningEffort> DefaultReasoningEfforts { get; }
 
     /// <summary>
+    /// 获取该智能体在使用自定义模型时支持按角色单独分配的槽位列表（如 <see cref="AgentModelRoles.Auxiliary"/>、<see cref="AgentModelRoles.Subagent"/>）；
+    /// 返回空列表表示不需要额外角色模型分工。
+    /// </summary>
+    IReadOnlyList<string> SupportedModelRoles => [];
+
+    /// <summary>
     /// 查询该智能体本机运行时当前可用的自有模型列表。
     /// </summary>
     /// <param name="cancellationToken">取消令牌。</param>

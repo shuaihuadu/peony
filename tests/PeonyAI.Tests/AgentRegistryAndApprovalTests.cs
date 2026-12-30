@@ -384,6 +384,13 @@ public sealed class AgentRegistryAndApprovalTests
         StringAssert.Contains(settingsJson, "ANTHROPIC_DEFAULT_HAIKU_MODEL");
         StringAssert.Contains(settingsJson, "CLAUDE_CODE_SUBAGENT_MODEL");
         Assert.IsFalse(settingsJson.Contains("host-secret", StringComparison.Ordinal));
+
+        // Assert: IRuntimeModelCatalogProvider metadata declares role support for Claude Code only
+        ExternalProcessRunner runner = new(new DefaultExecutableLocator());
+        IRuntimeModelCatalogProvider claudeCatalog = new ClaudeCodeAgentAdapter(runner);
+        IRuntimeModelCatalogProvider piCatalog = new PiAgentAdapter(runner);
+        CollectionAssert.AreEqual(new[] { AgentModelRoles.Auxiliary, AgentModelRoles.Subagent }, claudeCatalog.SupportedModelRoles.ToArray());
+        Assert.HasCount(0, piCatalog.SupportedModelRoles);
     }
 
     [TestMethod]

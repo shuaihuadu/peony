@@ -20,9 +20,9 @@ export interface AgentModelTarget {
     modelId?: string | null;
 }
 
-export type AgentRoleModels = Partial<
-    Record<"auxiliary" | "subagent", AgentModelTarget>
->;
+export type AgentModelRole = "auxiliary" | "subagent";
+
+export type AgentRoleModels = Partial<Record<AgentModelRole, AgentModelTarget>>;
 export type AgentModelSelectionPolicy = "PeonyOnly" | "RuntimeOrPeony" | "RuntimeOnly";
 
 export interface AgentRuntimeModelInfo {
@@ -38,6 +38,7 @@ export interface AgentModelCatalog {
     policy: AgentModelSelectionPolicy | number;
     runtimeModels: AgentRuntimeModelInfo[];
     defaultReasoningEfforts?: ReasoningEffort[] | null;
+    supportedModelRoles?: AgentModelRole[] | null;
 }
 
 export type ModelApiFormat =

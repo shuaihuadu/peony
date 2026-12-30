@@ -50,6 +50,10 @@ public static class PeonyAIBuilderExtensions
         services.AddSingleton<IChatClientProvider, ClaudeMessagesChatClientProvider>();
         services.AddSingleton<IChatClientProvider, GeminiGenerateContentChatClientProvider>();
         services.AddSingleton<ChatClientFactory>();
+        services.AddSingleton<IAgentEnvironmentStrategy, ClaudeCodeEnvironmentStrategy>();
+        services.AddSingleton<IAgentEnvironmentStrategy, PiAgentEnvironmentStrategy>();
+        services.AddSingleton<IAgentEnvironmentStrategy, GithubCopilotEnvironmentStrategy>();
+        services.AddSingleton<IAgentEnvironmentStrategy, CodexEnvironmentStrategy>();
         services.AddSingleton<ExternalAgentEnvironmentResolver>();
         services.AddSingleton<FileGuardService>(sp => new FileGuardService(sp.GetRequiredService<IFileChangeRepository>(), checkpointsRoot, sp.GetRequiredService<ITaskEventStore>()));
         services.AddSingleton<IWorkspaceFileGuard>(sp => sp.GetRequiredService<FileGuardService>());

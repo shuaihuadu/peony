@@ -56,12 +56,23 @@ public sealed class AgentService(IUserDefinedAgentRepository store, AgentRegistr
     /// <param name="id">智能体编号。</param>
     /// <param name="cancellationToken">取消令牌。</param>
     /// <returns>模型选择策略与运行时自有模型目录。</returns>
-    public async Task<AgentModelCatalog> GetModelCatalogAsync(string id, CancellationToken cancellationToken = default)
+    public Task<AgentModelCatalog> GetModelCatalogAsync(string id, CancellationToken cancellationToken = default) =>
+        this.GetModelCatalogAsync(id, forceRefresh: false, cancellationToken);
+
+    /// <summary>
+    /// 获取指定智能体的模型选择策略以及外部运行时本机可用的自有模型列表，可选绕过缓存强制重新探测。
+    /// </summary>
+    /// <param name="id">智能体编号。</param>
+    /// <param name="forceRefresh">为 <see langword="true"/> 时忽略短时缓存并重新查询本机运行时。</param>
+    /// <param name="cancellationToken">取消令牌。</param>
+    /// <returns>模型选择策略与运行时自有模型目录。</returns>
+    public async Task<AgentModelCatalog> GetModelCatalogAsync(string id, bool forceRefresh, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(id);
-        string normalizedId = string.Equals(id, "peony", StringComparison.OrdinalIgnoreCase) ? "peony-agent" : id.Trim();
+        string normalizedId = NormalizeAgentId(id);
         DateTimeOffset now = DateTimeOffset.UtcNow;
-        if (this._modelCatalogCache.TryGetValue(normalizedId, out (DateTimeOffset ExpiresAt, AgentModelCatalog Catalog) cached)
+        if (!forceRefresh
+            && this._modelCatalogCache.TryGetValue(normalizedId, out (DateTimeOffset ExpiresAt, AgentModelCatalog Catalog) cached)
             && cached.ExpiresAt > now)
         {
             return cached.Catalog;
@@ -79,7 +90,12 @@ public sealed class AgentService(IUserDefinedAgentRepository store, AgentRegistr
             IReadOnlyList<AgentRuntimeModelInfo> models = provider.ModelSelectionPolicy == AgentModelSelectionPolicy.PeonyOnly
                 ? []
                 : await provider.ListRuntimeModelsAsync(cancellationToken).ConfigureAwait(false);
-            catalog = new AgentModelCatalog(normalizedId, provider.ModelSelectionPolicy, models, provider.DefaultReasoningEfforts);
+            catalog = new AgentModelCatalog(
+                normalizedId,
+                provider.ModelSelectionPolicy,
+                models,
+                provider.DefaultReasoningEfforts,
+                provider.SupportedModelRoles);
         }
         else
         {
@@ -87,11 +103,26 @@ public sealed class AgentService(IUserDefinedAgentRepository store, AgentRegistr
                 normalizedId,
                 AgentModelSelectionPolicy.PeonyOnly,
                 [],
-                [AgentReasoningEffort.None, AgentReasoningEffort.Low, AgentReasoningEffort.Medium, AgentReasoningEffort.High, AgentReasoningEffort.ExtraHigh]);
+                [AgentReasoningEffort.None, AgentReasoningEffort.Low, AgentReasoningEffort.Medium, AgentReasoningEffort.High, AgentReasoningEffort.ExtraHigh],
+                []);
         }
 
         this._modelCatalogCache[normalizedId] = (now.Add(runtimeModelCacheDuration), catalog);
         return catalog;
+    }
+
+    /// <summary>
+    /// 清除指定智能体的运行时模型目录缓存，确保下次查询立即重新探测本机运行时。
+    /// </summary>
+    /// <param name="id">智能体编号。</param>
+    public void InvalidateModelCatalog(string id)
+    {
+        if (string.IsNullOrWhiteSpace(id))
+        {
+            return;
+        }
+
+        this._modelCatalogCache.TryRemove(NormalizeAgentId(id), out _);
     }
 
     /// <summary>
@@ -106,13 +137,24 @@ public sealed class AgentService(IUserDefinedAgentRepository store, AgentRegistr
     }
 
     /// <summary>
-    /// 安装或升级指定的外部智能体运行时。
+    /// 安装或升级指定的外部智能体运行时，并在成功后自动刷新该智能体的模型目录缓存。
     /// </summary>
     /// <param name="id">外部智能体编号。</param>
     /// <param name="cancellationToken">取消令牌。</param>
     /// <returns>安装结果。</returns>
-    public Task<IntegratedAgentInstallResult> InstallAsync(string id, CancellationToken cancellationToken = default) =>
-        installer.InstallLatestAsync(id, cancellationToken);
+    public async Task<IntegratedAgentInstallResult> InstallAsync(string id, CancellationToken cancellationToken = default)
+    {
+        IntegratedAgentInstallResult result = await installer.InstallLatestAsync(id, cancellationToken).ConfigureAwait(false);
+        if (result.Success)
+        {
+            this.InvalidateModelCatalog(id);
+        }
+
+        return result;
+    }
+
+    private static string NormalizeAgentId(string id) =>
+        string.Equals(id, "peony", StringComparison.OrdinalIgnoreCase) ? "peony-agent" : id.Trim();
 
     /// <summary>
     /// 创建一个新的自定义智能体。
