@@ -26,4 +26,17 @@ public interface IAgentEnvironmentStrategy
     /// <param name="request">任务执行请求。</param>
     /// <returns>需注入的环境变量键值对；无需注入时返回 <see langword="null"/>。</returns>
     IReadOnlyDictionary<string, string>? BuildEnvironment(ModelProviderConfig provider, AgentRunRequest request);
+
+    /// <summary>
+    /// 异步构造需要注入的环境变量集合（适用于需动态获取短期访问令牌的认证方式）。
+    /// </summary>
+    /// <param name="provider">目标模型提供方配置。</param>
+    /// <param name="request">任务执行请求。</param>
+    /// <param name="cancellationToken">取消令牌。</param>
+    /// <returns>需注入的环境变量键值对；无需注入时返回 <see langword="null"/>。</returns>
+    ValueTask<IReadOnlyDictionary<string, string>?> BuildEnvironmentAsync(
+        ModelProviderConfig provider,
+        AgentRunRequest request,
+        CancellationToken cancellationToken = default) =>
+        ValueTask.FromResult(this.BuildEnvironment(provider, request));
 }

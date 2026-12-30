@@ -149,6 +149,7 @@ public sealed class ClaudeCodeAgentAdapter(IExternalProcessRunner processRunner)
         }
 
         IReadOnlyList<string> args = BuildArguments(request);
+        IReadOnlyDictionary<string, string>? environment = BuildProcessEnvironment(request);
 
         yield return new StepUpdatedEvent("claude-start", "已启动本机 Claude Code", $"Working directory: {request.FolderPath}", true);
 
@@ -160,7 +161,7 @@ public sealed class ClaudeCodeAgentAdapter(IExternalProcessRunner processRunner)
             args,
             request.FolderPath,
             stderr,
-            request.EnvironmentVariables,
+            environment,
             cancellationToken).ConfigureAwait(false))
         {
             foreach (AgentRunEvent mapped in ParseStreamJsonLine(line))
@@ -203,12 +204,6 @@ public sealed class ClaudeCodeAgentAdapter(IExternalProcessRunner processRunner)
             args.Add(request.ModelId.Trim());
         }
 
-        if (MapReasoningEffort(request.ReasoningEffort) is { Length: > 0 } effort)
-        {
-            args.Add("--effort");
-            args.Add(effort);
-        }
-
         if (!string.IsNullOrWhiteSpace(request.ExternalSessionId))
         {
             args.Add("--resume");
@@ -221,7 +216,7 @@ public sealed class ClaudeCodeAgentAdapter(IExternalProcessRunner processRunner)
             args.Add("plan");
         }
 
-        if (BuildSettingsOverrideJson(request.EnvironmentVariables) is { Length: > 0 } settingsJson)
+        if (BuildSettingsOverrideJson(request.EnvironmentVariables, request.ReasoningEffort) is { Length: > 0 } settingsJson)
         {
             args.Add("--settings");
             args.Add(settingsJson);
@@ -230,29 +225,60 @@ public sealed class ClaudeCodeAgentAdapter(IExternalProcessRunner processRunner)
         return args;
     }
 
-    private static string? BuildSettingsOverrideJson(IReadOnlyDictionary<string, string>? environmentVariables)
+    /// <summary>
+    /// 构造传给 <c>claude</c> 子进程的环境变量（通过 <c>CLAUDE_CODE_EFFORT_LEVEL</c> 兼容各版本 CLI 的推理深度设置）。
+    /// </summary>
+    /// <param name="request">任务执行请求。</param>
+    /// <returns>合并后的环境变量字典；无需额外设置时返回原环境变量。</returns>
+    public static IReadOnlyDictionary<string, string>? BuildProcessEnvironment(AgentRunRequest request)
     {
-        if (environmentVariables is null
-            || !environmentVariables.TryGetValue("ANTHROPIC_BASE_URL", out string? baseUrl)
-            || string.IsNullOrWhiteSpace(baseUrl))
+        ArgumentNullException.ThrowIfNull(request);
+        string? effort = MapReasoningEffort(request.ReasoningEffort);
+        if (effort is null)
+        {
+            return request.EnvironmentVariables;
+        }
+
+        Dictionary<string, string> env = request.EnvironmentVariables is not null
+            ? new Dictionary<string, string>(request.EnvironmentVariables, StringComparer.Ordinal)
+            : new Dictionary<string, string>(StringComparer.Ordinal);
+        env["CLAUDE_CODE_EFFORT_LEVEL"] = effort;
+        return env;
+    }
+
+    private static string? BuildSettingsOverrideJson(
+        IReadOnlyDictionary<string, string>? environmentVariables,
+        AgentReasoningEffort? reasoningEffort)
+    {
+        bool hasBridge = environmentVariables is not null
+            && environmentVariables.TryGetValue("ANTHROPIC_BASE_URL", out string? baseUrl)
+            && !string.IsNullOrWhiteSpace(baseUrl);
+        string? effort = MapReasoningEffort(reasoningEffort);
+        if (!hasBridge && effort is null)
         {
             return null;
         }
 
-        // 只将非敏感的路由覆盖项写入 --settings，密钥继续仅通过进程环境变量传递，避免出现在命令行参数中。
-        Dictionary<string, string> envOverrides = new(StringComparer.Ordinal)
+        // 只将非敏感的路由与推理深度覆盖项写入 --settings，密钥继续仅通过进程环境变量传递，避免出现在命令行参数中。
+        Dictionary<string, string> envOverrides = new(StringComparer.Ordinal);
+        if (hasBridge)
         {
-            ["CLAUDE_CODE_USE_FOUNDRY"] = "0",
-            ["CLAUDE_CODE_USE_BEDROCK"] = "0",
-            ["CLAUDE_CODE_USE_VERTEX"] = "0",
-            ["ANTHROPIC_FOUNDRY_RESOURCE"] = string.Empty,
-            ["ANTHROPIC_BASE_URL"] = baseUrl,
-        };
+            envOverrides["CLAUDE_CODE_USE_FOUNDRY"] = "0";
+            envOverrides["CLAUDE_CODE_USE_BEDROCK"] = "0";
+            envOverrides["CLAUDE_CODE_USE_VERTEX"] = "0";
+            envOverrides["ANTHROPIC_FOUNDRY_RESOURCE"] = string.Empty;
+            envOverrides["ANTHROPIC_BASE_URL"] = environmentVariables!["ANTHROPIC_BASE_URL"];
 
-        if (environmentVariables.TryGetValue("ANTHROPIC_MODEL", out string? model)
-            && !string.IsNullOrWhiteSpace(model))
+            if (environmentVariables.TryGetValue("ANTHROPIC_MODEL", out string? model)
+                && !string.IsNullOrWhiteSpace(model))
+            {
+                envOverrides["ANTHROPIC_MODEL"] = model;
+            }
+        }
+
+        if (effort is not null)
         {
-            envOverrides["ANTHROPIC_MODEL"] = model;
+            envOverrides["CLAUDE_CODE_EFFORT_LEVEL"] = effort;
         }
 
         return JsonSerializer.Serialize(new { env = envOverrides });

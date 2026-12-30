@@ -229,13 +229,15 @@ public sealed class AgentRegistryAndApprovalTests
 
         // Act
         IReadOnlyList<string> claudeArgs = ClaudeCodeAgentAdapter.BuildArguments(claudeMax);
+        IReadOnlyDictionary<string, string>? claudeEnv = ClaudeCodeAgentAdapter.BuildProcessEnvironment(claudeMax);
         IReadOnlyList<string> piArgs = PiAgentAdapter.BuildArguments(piOff);
         AnthropicMessagesBridge.TranslatedRequest translated = AnthropicMessagesBridge.TranslateRequest(anthropicDoc.RootElement, "gpt-6.1-sol");
         ReasoningOptions? meaiReasoning = PeonyAgentAdapter.CreateReasoningOptions(AgentReasoningEffort.High);
 
         // Assert
-        CollectionAssert.Contains(claudeArgs.ToList(), "--effort");
-        CollectionAssert.Contains(claudeArgs.ToList(), "max");
+        Assert.IsNotNull(claudeEnv);
+        Assert.AreEqual("max", claudeEnv["CLAUDE_CODE_EFFORT_LEVEL"]);
+        CollectionAssert.DoesNotContain(claudeArgs.ToList(), "--effort");
         CollectionAssert.Contains(piArgs.ToList(), "--thinking");
         CollectionAssert.Contains(piArgs.ToList(), "off");
         Assert.AreEqual(ReasoningEffort.ExtraHigh, translated.Options.Reasoning?.Effort);

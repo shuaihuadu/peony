@@ -9,13 +9,15 @@ namespace PeonyAI;
 /// <param name="secretStore">进程内模型密钥存储。</param>
 /// <param name="hostEndpoint">本地宿主监听地址与认证令牌。</param>
 /// <param name="strategies">可选的外部运行时环境变量策略集合；为空时使用默认策略。</param>
+/// <param name="connectionResolver">可选的模型连接与短期访问令牌解析器。</param>
 public sealed class ExternalAgentEnvironmentResolver(
     IModelProviderRepository store,
     IModelSecretStore secretStore,
     HostRuntimeEndpoint hostEndpoint,
-    IEnumerable<IAgentEnvironmentStrategy>? strategies = null)
+    IEnumerable<IAgentEnvironmentStrategy>? strategies = null,
+    ModelConnectionResolver? connectionResolver = null)
 {
-    private readonly IReadOnlyList<IAgentEnvironmentStrategy> _strategies = BuildStrategies(secretStore, hostEndpoint, strategies);
+    private readonly IReadOnlyList<IAgentEnvironmentStrategy> _strategies = BuildStrategies(secretStore, hostEndpoint, strategies, connectionResolver);
 
     /// <summary>
     /// 为目标外部智能体执行请求解析并合并所需的子进程环境变量。
@@ -51,7 +53,8 @@ public sealed class ExternalAgentEnvironmentResolver(
             return request.EnvironmentVariables;
         }
 
-        IReadOnlyDictionary<string, string>? strategyEnv = strategy.BuildEnvironment(provider, request);
+        IReadOnlyDictionary<string, string>? strategyEnv = await strategy
+            .BuildEnvironmentAsync(provider, request, cancellationToken).ConfigureAwait(false);
         if (strategyEnv is null || strategyEnv.Count == 0)
         {
             return request.EnvironmentVariables;
@@ -72,7 +75,8 @@ public sealed class ExternalAgentEnvironmentResolver(
     private static List<IAgentEnvironmentStrategy> BuildStrategies(
         IModelSecretStore secretStore,
         HostRuntimeEndpoint hostEndpoint,
-        IEnumerable<IAgentEnvironmentStrategy>? customStrategies)
+        IEnumerable<IAgentEnvironmentStrategy>? customStrategies,
+        ModelConnectionResolver? connectionResolver)
     {
         List<IAgentEnvironmentStrategy> list = [];
         if (customStrategies is not null)
@@ -97,7 +101,7 @@ public sealed class ExternalAgentEnvironmentResolver(
 
         if (!list.Any(static s => s is CodexEnvironmentStrategy))
         {
-            list.Add(new CodexEnvironmentStrategy(secretStore));
+            list.Add(new CodexEnvironmentStrategy(secretStore, connectionResolver));
         }
 
         return list;

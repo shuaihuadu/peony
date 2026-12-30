@@ -114,6 +114,9 @@ export function HomeView() {
     const [openPopover, setOpenPopover] = useState<
         "folder" | "agent" | "model" | "reasoning" | "mode" | null
     >(null);
+    const [modelPopoverTab, setModelPopoverTab] = useState<"runtime" | "peony">(
+        "runtime",
+    );
     const [eventsByTask, setEventsByTask] = useState<
         Record<string, StreamedTaskEvent[]>
     >({});
@@ -1439,113 +1442,155 @@ export function HomeView() {
                                     )}
                                 </div>
 
-                                {showModelSelector && (
-                                    <div
-                                        className="popover-anchor"
-                                        onClick={(e) => e.stopPropagation()}
-                                    >
-                                        <button
-                                            className="pill-btn"
-                                            type="button"
-                                            onClick={() =>
-                                                setOpenPopover(
-                                                    openPopover === "model"
-                                                        ? null
-                                                        : "model",
-                                                )
-                                            }
+                                {showModelSelector && (() => {
+                                    const hasBothModelTabs =
+                                        allowsRuntimeModels && allowsPeonyModels;
+                                    const activeModelTab: "runtime" | "peony" =
+                                        hasBothModelTabs
+                                            ? modelPopoverTab
+                                            : allowsRuntimeModels
+                                              ? "runtime"
+                                              : "peony";
+                                    return (
+                                        <div
+                                            className="popover-anchor"
+                                            onClick={(e) => e.stopPropagation()}
                                         >
-                                            <span>{activeModelButtonLabel}</span>
-                                        </button>
-                                        {openPopover === "model" && (
-                                            <div className="popover">
-                                                {allowsRuntimeModels && (
-                                                    <>
-                                                        <div className="popover-group-label">
-                                                            {t.home.runtimeModelsGroup}
-                                                        </div>
-                                                        {runtimeModels.length > 0 ? (
-                                                            runtimeModels.map(
-                                                                (model) => (
-                                                                    <button
-                                                                        key={`runtime:${model.id}`}
-                                                                        className={`popover-item ${effectiveModelChoice?.kind === "runtime" && effectiveModelChoice.modelId === model.id ? "selected" : ""}`}
-                                                                        type="button"
-                                                                        onClick={() => {
-                                                                            setDraftModelSelection(
-                                                                                {
-                                                                                    kind: "runtime",
-                                                                                    modelId:
-                                                                                        model.id,
-                                                                                },
-                                                                            );
-                                                                            setOpenPopover(
-                                                                                null,
-                                                                            );
-                                                                        }}
-                                                                    >
-                                                                        <span className="popover-item-title">
-                                                                            {model.displayName ||
-                                                                                model.id}
-                                                                        </span>
-                                                                        {model.description && (
-                                                                            <span className="popover-item-desc">
-                                                                                {
-                                                                                    model.description
-                                                                                }
-                                                                            </span>
-                                                                        )}
-                                                                    </button>
-                                                                ),
-                                                            )
-                                                        ) : (
+                                            <button
+                                                className="pill-btn"
+                                                type="button"
+                                                onClick={() => {
+                                                    if (openPopover === "model") {
+                                                        setOpenPopover(null);
+                                                        return;
+                                                    }
+                                                    setModelPopoverTab(
+                                                        effectiveModelChoice?.kind ===
+                                                            "peony"
+                                                            ? "peony"
+                                                            : "runtime",
+                                                    );
+                                                    setOpenPopover("model");
+                                                }}
+                                            >
+                                                <span>
+                                                    {activeModelButtonLabel}
+                                                </span>
+                                            </button>
+                                            {openPopover === "model" && (
+                                                <div className="popover model-popover">
+                                                    {hasBothModelTabs && (
+                                                        <div
+                                                            className="model-popover-tabs"
+                                                            role="tablist"
+                                                        >
                                                             <button
-                                                                className={`popover-item ${effectiveModelChoice?.kind === "runtime" && effectiveModelChoice.modelId === null ? "selected" : ""}`}
                                                                 type="button"
-                                                                onClick={() => {
-                                                                    setDraftModelSelection(
-                                                                        {
-                                                                            kind: "runtime",
-                                                                            modelId:
-                                                                                null,
-                                                                        },
-                                                                    );
-                                                                    setOpenPopover(
-                                                                        null,
-                                                                    );
-                                                                }}
+                                                                role="tab"
+                                                                aria-selected={
+                                                                    activeModelTab ===
+                                                                    "runtime"
+                                                                }
+                                                                className={`model-popover-tab ${activeModelTab === "runtime" ? "active" : ""}`}
+                                                                onClick={() =>
+                                                                    setModelPopoverTab(
+                                                                        "runtime",
+                                                                    )
+                                                                }
                                                             >
-                                                                <span className="popover-item-title">
-                                                                    {
-                                                                        t.home
-                                                                            .runtimeDefaultModel
-                                                                    }
-                                                                </span>
+                                                                {activeAgent?.name ??
+                                                                    t.home
+                                                                        .runtimeModelsGroup}
                                                             </button>
-                                                        )}
-                                                    </>
-                                                )}
-
-                                                {allowsRuntimeModels &&
-                                                    allowsPeonyModels &&
-                                                    enabledModelProviders.length >
-                                                        0 && (
-                                                        <div className="popover-divider" />
+                                                            <button
+                                                                type="button"
+                                                                role="tab"
+                                                                aria-selected={
+                                                                    activeModelTab ===
+                                                                    "peony"
+                                                                }
+                                                                className={`model-popover-tab ${activeModelTab === "peony" ? "active" : ""}`}
+                                                                onClick={() =>
+                                                                    setModelPopoverTab(
+                                                                        "peony",
+                                                                    )
+                                                                }
+                                                            >
+                                                                {
+                                                                    t.home
+                                                                        .peonyModelsGroup
+                                                                }
+                                                            </button>
+                                                        </div>
                                                     )}
 
-                                                {allowsPeonyModels &&
-                                                    enabledModelProviders.length >
-                                                        0 && (
-                                                        <>
-                                                            {allowsRuntimeModels && (
-                                                                <div className="popover-group-label">
-                                                                    {
-                                                                        t.home
-                                                                            .peonyModelsGroup
-                                                                    }
-                                                                </div>
-                                                            )}
-                                                            {enabledModelProviders.map(
+                                                    <div className="model-popover-list">
+                                                        {activeModelTab ===
+                                                        "runtime" ? (
+                                                            runtimeModels.length >
+                                                            0 ? (
+                                                                runtimeModels.map(
+                                                                    (model) => (
+                                                                        <button
+                                                                            key={`runtime:${model.id}`}
+                                                                            className={`popover-item ${effectiveModelChoice?.kind === "runtime" && effectiveModelChoice.modelId === model.id ? "selected" : ""}`}
+                                                                            type="button"
+                                                                            onClick={() => {
+                                                                                setDraftModelSelection(
+                                                                                    {
+                                                                                        kind: "runtime",
+                                                                                        modelId:
+                                                                                            model.id,
+                                                                                    },
+                                                                                );
+                                                                                setOpenPopover(
+                                                                                    null,
+                                                                                );
+                                                                            }}
+                                                                        >
+                                                                            <span className="popover-item-title">
+                                                                                {model.displayName ||
+                                                                                    model.id}
+                                                                            </span>
+                                                                            {model.description && (
+                                                                                <span className="popover-item-desc">
+                                                                                    {
+                                                                                        model.description
+                                                                                    }
+                                                                                </span>
+                                                                            )}
+                                                                        </button>
+                                                                    ),
+                                                                )
+                                                            ) : (
+                                                                <button
+                                                                    className={`popover-item ${effectiveModelChoice?.kind === "runtime" && effectiveModelChoice.modelId === null ? "selected" : ""}`}
+                                                                    type="button"
+                                                                    onClick={() => {
+                                                                        setDraftModelSelection(
+                                                                            {
+                                                                                kind: "runtime",
+                                                                                modelId:
+                                                                                    null,
+                                                                            },
+                                                                        );
+                                                                        setOpenPopover(
+                                                                            null,
+                                                                        );
+                                                                    }}
+                                                                >
+                                                                    <span className="popover-item-title">
+                                                                        {
+                                                                            t
+                                                                                .home
+                                                                                .runtimeDefaultModel
+                                                                        }
+                                                                    </span>
+                                                                </button>
+                                                            )
+                                                        ) : enabledModelProviders.length >
+                                                          0 ? (
+                                                            enabledModelProviders.map(
                                                                 (provider) => (
                                                                     <button
                                                                         key={
@@ -1578,41 +1623,52 @@ export function HomeView() {
                                                                         </span>
                                                                     </button>
                                                                 ),
-                                                            )}
-                                                        </>
-                                                    )}
-
-                                                {allowsPeonyModels && (
-                                                    <>
-                                                        <div className="popover-divider" />
-                                                        <button
-                                                            className="popover-item"
-                                                            type="button"
-                                                            onClick={() => {
-                                                                setOpenPopover(
-                                                                    null,
-                                                                );
-                                                                setActiveView(
-                                                                    "settings",
-                                                                );
-                                                                setSettingsSection(
-                                                                    "models",
-                                                                );
-                                                            }}
-                                                        >
-                                                            <span className="popover-item-title">
+                                                            )
+                                                        ) : (
+                                                            <div className="model-popover-empty">
                                                                 {
                                                                     t.home
-                                                                        .manageModels
+                                                                        .noCustomModels
                                                                 }
-                                                            </span>
-                                                        </button>
-                                                    </>
-                                                )}
-                                            </div>
-                                        )}
-                                    </div>
-                                )}
+                                                            </div>
+                                                        )}
+                                                    </div>
+
+                                                    {allowsPeonyModels &&
+                                                        activeModelTab ===
+                                                            "peony" && (
+                                                            <>
+                                                                <div className="popover-divider" />
+                                                                <button
+                                                                    className="popover-item"
+                                                                    type="button"
+                                                                    onClick={() => {
+                                                                        setOpenPopover(
+                                                                            null,
+                                                                        );
+                                                                        setActiveView(
+                                                                            "settings",
+                                                                        );
+                                                                        setSettingsSection(
+                                                                            "models",
+                                                                        );
+                                                                    }}
+                                                                >
+                                                                    <span className="popover-item-title">
+                                                                        {
+                                                                            t
+                                                                                .home
+                                                                                .manageModels
+                                                                        }
+                                                                    </span>
+                                                                </button>
+                                                            </>
+                                                        )}
+                                                </div>
+                                            )}
+                                        </div>
+                                    );
+                                })()}
 
                                 <div
                                     className="popover-anchor"

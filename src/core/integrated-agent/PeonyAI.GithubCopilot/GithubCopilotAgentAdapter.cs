@@ -176,7 +176,10 @@ public sealed class GithubCopilotAgentAdapter(IApprovalPolicy approvalPolicy) : 
             await using CopilotClient client = CreateClient(request.FolderPath);
             await client.StartAsync(cancellationToken).ConfigureAwait(false);
 
-            SessionInferenceOptions inferenceOptions = CreateInferenceOptions(request);
+            SessionInferenceOptions inferenceOptions = CreateInferenceOptions(request, out bool useCustomProvider);
+            SessionGitHubOptions githubOptions = useCustomProvider
+                ? new SessionGitHubOptions { Capi = new Microsoft.Copilot.CapiSessionOptions { Enabled = false } }
+                : new SessionGitHubOptions();
             string? selectedModel = !string.IsNullOrWhiteSpace(request.ModelId) ? request.ModelId.Trim() : null;
             await using CopilotSession session = string.IsNullOrWhiteSpace(request.ExternalSessionId)
                 ? await client.CreateSessionAsync(
@@ -187,6 +190,7 @@ public sealed class GithubCopilotAgentAdapter(IApprovalPolicy approvalPolicy) : 
                         Events = new() { Streaming = true },
                         Permissions = new() { OnRequest = HandlePermissionAsync },
                         Inference = inferenceOptions,
+                        GitHub = githubOptions,
                     },
                     cancellationToken).ConfigureAwait(false)
                 : await client.ResumeSessionAsync(
@@ -198,6 +202,7 @@ public sealed class GithubCopilotAgentAdapter(IApprovalPolicy approvalPolicy) : 
                         Events = new() { Streaming = true },
                         Permissions = new() { OnRequest = HandlePermissionAsync },
                         Inference = inferenceOptions,
+                        GitHub = githubOptions,
                     },
                     cancellationToken).ConfigureAwait(false);
 
@@ -267,8 +272,9 @@ public sealed class GithubCopilotAgentAdapter(IApprovalPolicy approvalPolicy) : 
         }
     }
 
-    private static SessionInferenceOptions CreateInferenceOptions(AgentRunRequest request)
+    private static SessionInferenceOptions CreateInferenceOptions(AgentRunRequest request, out bool useCustomProvider)
     {
+        useCustomProvider = false;
         string? mapped = request.ReasoningEffort switch
         {
             AgentReasoningEffort.Low => "low",
@@ -297,6 +303,7 @@ public sealed class GithubCopilotAgentAdapter(IApprovalPolicy approvalPolicy) : 
                 },
             ];
             options.DefaultProvider = "peony";
+            useCustomProvider = true;
         }
 
         return options;

@@ -176,6 +176,8 @@ public sealed class CodexAgentAdapter(
             args.Add($"model_providers.peony.base_url={JsonSerializer.Serialize(baseUrl.Trim())}");
             args.Add("-c");
             args.Add($"model_providers.peony.wire_api={JsonSerializer.Serialize(wireApi)}");
+            args.Add("-c");
+            args.Add("model_providers.peony.supports_websockets=false");
             if (request.EnvironmentVariables.ContainsKey(ApiKeyEnvVar))
             {
                 args.Add("-c");

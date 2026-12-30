@@ -84,6 +84,7 @@ export interface UiDictionary {
         runtimeModelsGroup: string;
         peonyModelsGroup: string;
         runtimeDefaultModel: string;
+        noCustomModels: string;
         reasoningLabel: string;
         reasoningTitle: string;
         reasoningDefault: string;
@@ -331,9 +332,10 @@ export const resources: Record<AppLocale, UiDictionary> = {
             tabChanges: "文件改动",
             defaultModel: "默认模型",
             manageModels: "管理 AI 模型",
-            runtimeModelsGroup: "运行时自有模型",
-            peonyModelsGroup: "Peony AI 模型",
-            runtimeDefaultModel: "运行时默认模型",
+            runtimeModelsGroup: "自带模型",
+            peonyModelsGroup: "自定义模型",
+            runtimeDefaultModel: "默认",
+            noCustomModels: "暂未添加模型",
             reasoningLabel: "思考",
             reasoningTitle: "思考深度",
             reasoningDefault: "默认",
@@ -619,9 +621,10 @@ export const resources: Record<AppLocale, UiDictionary> = {
             drawerLabel: "Results & Files",
             defaultModel: "Default model",
             manageModels: "Manage AI models",
-            runtimeModelsGroup: "Runtime models",
-            peonyModelsGroup: "Peony AI models",
-            runtimeDefaultModel: "Runtime default",
+            runtimeModelsGroup: "Built-in",
+            peonyModelsGroup: "Custom models",
+            runtimeDefaultModel: "Default",
+            noCustomModels: "No models configured yet",
             tabArtifacts: "Results",
             tabChanges: "Changes",
             previewArtifact: "Preview",
