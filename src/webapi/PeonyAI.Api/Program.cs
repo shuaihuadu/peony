@@ -3,6 +3,8 @@
 using Microsoft.Extensions.Primitives;
 using static PeonyAI.Api.Extensions.PeonyAIServiceCollectionExtensions;
 
+Console.OutputEncoding = new System.Text.UTF8Encoding(false);
+
 WebApplicationBuilder builder = WebApplication.CreateBuilder(args);
 builder.Host.UseDefaultServiceProvider(options =>
 {

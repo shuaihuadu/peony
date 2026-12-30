@@ -1,5 +1,7 @@
 // Copyright (c) ShuaiHua Du. All rights reserved.
 
+Console.OutputEncoding = new System.Text.UTF8Encoding(false);
+
 try
 {
     HostApplicationBuilder builder = Host.CreateApplicationBuilder(args);
