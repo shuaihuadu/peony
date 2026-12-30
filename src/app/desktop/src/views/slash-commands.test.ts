@@ -15,7 +15,6 @@ const sampleLabels = {
     newDesc: "New conversation",
     clearDesc: "Clear draft",
     folderDesc: "Switch folder",
-    agentDesc: "Switch agent",
     modelDesc: "Switch model",
     modeDesc: "Switch mode",
     effortDesc: "Adjust thinking effort",

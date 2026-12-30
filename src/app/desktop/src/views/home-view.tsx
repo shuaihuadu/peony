@@ -47,6 +47,15 @@ import {
     type SlashCommandItem,
     type SlashTriggerMatch,
 } from "./slash-commands";
+import {
+    buildMentionItems,
+    filterMentionItems,
+    parseMentionTrigger,
+    removeMentionTrigger,
+    type MentionItem,
+    type MentionTriggerMatch,
+} from "./mention-items";
+import { MentionPopover } from "./mention-popover";
 import { SlashCommandPopover } from "./slash-command-popover";
 import { TaskListRow } from "./task-list-row";
 
@@ -109,6 +118,8 @@ export function HomeView() {
     const [selectedSkills, setSelectedSkills] = useState<SkillDescriptor[]>([]);
     const [slashTrigger, setSlashTrigger] = useState<SlashTriggerMatch | null>(null);
     const [slashSelectedIndex, setSlashSelectedIndex] = useState(0);
+    const [mentionTrigger, setMentionTrigger] = useState<MentionTriggerMatch | null>(null);
+    const [mentionSelectedIndex, setMentionSelectedIndex] = useState(0);
     const [previewSelection, setPreviewSelection] = useState<{ taskId: string; artifactId: string } | null>(null);
     const [openPopover, setOpenPopover] = useState<
         "folder" | "agent" | "model" | "reasoning" | "mode" | null
@@ -198,6 +209,14 @@ export function HomeView() {
         queryFn: () => hostClient.listFileChanges(activeTask!.id),
         enabled: hasTaskWorkspace,
         refetchInterval: activeTask?.status === "running" ? 3000 : false,
+    });
+    const folderFilesQuery = useQuery({
+        queryKey: ["folder-files", activeFolderId],
+        queryFn: activeFolderId
+            ? () => hostClient.listFolderFiles(activeFolderId)
+            : skipToken,
+        enabled: Boolean(activeFolderId && mentionTrigger),
+        staleTime: 15_000,
     });
 
     const artifactQuery = useQuery({
@@ -662,7 +681,6 @@ export function HomeView() {
                     newDesc: t.home.slash.newDesc,
                     clearDesc: t.home.slash.clearDesc,
                     folderDesc: t.home.slash.folderDesc,
-                    agentDesc: t.home.slash.agentDesc,
                     modelDesc: t.home.slash.modelDesc,
                     modeDesc: t.home.slash.modeDesc,
                     effortDesc: t.home.slash.effortDesc,
@@ -690,6 +708,60 @@ export function HomeView() {
         filteredSlashCommands.length > 0
             ? Math.min(slashSelectedIndex, filteredSlashCommands.length - 1)
             : 0;
+
+    const mentionItems = useMemo(
+        () =>
+            buildMentionItems({
+                files: folderFilesQuery.data ?? [],
+                attachedFiles,
+                agents: allAgents,
+                canSwitchAgent: !activeTask,
+                activeAgentId: normalizedActiveAgentId,
+            }),
+        [
+            folderFilesQuery.data,
+            attachedFiles,
+            allAgents,
+            activeTask,
+            normalizedActiveAgentId,
+        ],
+    );
+
+    const filteredMentionItems = useMemo(
+        () =>
+            mentionTrigger
+                ? filterMentionItems(mentionItems, mentionTrigger.query)
+                : [],
+        [mentionItems, mentionTrigger],
+    );
+
+    const activeMentionIndex =
+        filteredMentionItems.length > 0
+            ? Math.min(mentionSelectedIndex, filteredMentionItems.length - 1)
+            : 0;
+
+    const executeMentionItem = (
+        item: MentionItem,
+        activeTrigger: MentionTriggerMatch,
+    ) => {
+        setMentionTrigger(null);
+        setMentionSelectedIndex(0);
+        setPrompt((current) => removeMentionTrigger(current, activeTrigger));
+
+        if (item.filePath) {
+            const pickedFile = item.filePath;
+            setAttachedFiles((current) =>
+                current.includes(pickedFile) ? current : [...current, pickedFile],
+            );
+            return;
+        }
+
+        if (item.agent && !activeTask) {
+            setDraftAgentId(item.agent.id);
+            setDraftModelSelection(null);
+            showToast(t.home.mention.switchedAgent(item.agent.name));
+        }
+    };
 
     const executeSlashCommand = (
         command: SlashCommandItem,
@@ -735,10 +807,6 @@ export function HomeView() {
                 if (canChooseFolder) {
                     setOpenPopover("folder");
                 }
-                break;
-            case "agent":
-                clearInput();
-                setOpenPopover("agent");
                 break;
             case "model":
                 clearInput();
@@ -818,6 +886,7 @@ export function HomeView() {
         }
 
         setSlashTrigger(null);
+        setMentionTrigger(null);
         setSending(true);
         const chosenProviderId =
             effectiveModelChoice?.kind === "peony"
@@ -1409,6 +1478,33 @@ export function HomeView() {
                                 }}
                             />
                         )}
+                        {!slashTrigger && mentionTrigger && (
+                            <MentionPopover
+                                items={filteredMentionItems}
+                                query={mentionTrigger.query}
+                                selectedIndex={activeMentionIndex}
+                                onHoverIndex={setMentionSelectedIndex}
+                                onSelect={(item) =>
+                                    executeMentionItem(item, mentionTrigger)
+                                }
+                                groupLabels={{
+                                    file: t.home.mention.groupFile,
+                                    agent: t.home.mention.groupAgent,
+                                }}
+                                activeBadgeLabel={t.home.mention.activeBadge}
+                                emptyLabel={t.home.mention.empty}
+                                loadingLabel={t.home.mention.loadingFiles}
+                                isLoading={
+                                    Boolean(activeFolderId) &&
+                                    folderFilesQuery.isLoading
+                                }
+                                footerHints={{
+                                    navigate: t.home.slash.hintNavigate,
+                                    select: t.home.slash.hintSelect,
+                                    close: t.home.slash.hintClose,
+                                }}
+                            />
+                        )}
                         {activeTask && todos && todos.items.length > 0 && clearedTodos[activeTask.id] !== todos.seq && (
                             <ConversationTodos key={activeTask.id} items={todos.items} title={t.home.runTodos}
                                 clearLabel={t.home.clearRunTodos} statusLabels={t.home.toolStatus}
@@ -1475,13 +1571,26 @@ export function HomeView() {
                             placeholder={t.home.placeholder}
                             onChange={(e) => {
                                 const nextValue = e.target.value;
+                                const cursor =
+                                    e.target.selectionStart ?? nextValue.length;
                                 setPrompt(nextValue);
-                                const nextTrigger = parseSlashTrigger(
+                                const nextSlash = parseSlashTrigger(
                                     nextValue,
-                                    e.target.selectionStart ?? nextValue.length,
+                                    cursor,
                                 );
-                                setSlashTrigger(nextTrigger);
-                                setSlashSelectedIndex(0);
+                                if (nextSlash) {
+                                    setSlashTrigger(nextSlash);
+                                    setSlashSelectedIndex(0);
+                                    setMentionTrigger(null);
+                                } else {
+                                    setSlashTrigger(null);
+                                    const nextMention = parseMentionTrigger(
+                                        nextValue,
+                                        cursor,
+                                    );
+                                    setMentionTrigger(nextMention);
+                                    setMentionSelectedIndex(0);
+                                }
                             }}
                             onKeyDown={(e) => {
                                 if (
@@ -1532,6 +1641,51 @@ export function HomeView() {
                                             ],
                                             "",
                                             slashTrigger,
+                                        );
+                                        return;
+                                    }
+                                }
+                                if (mentionTrigger) {
+                                    if (e.key === "Escape") {
+                                        e.preventDefault();
+                                        setMentionTrigger(null);
+                                        return;
+                                    }
+                                    if (
+                                        e.key === "ArrowDown" &&
+                                        filteredMentionItems.length > 0
+                                    ) {
+                                        e.preventDefault();
+                                        setMentionSelectedIndex(
+                                            (activeMentionIndex + 1) %
+                                                filteredMentionItems.length,
+                                        );
+                                        return;
+                                    }
+                                    if (
+                                        e.key === "ArrowUp" &&
+                                        filteredMentionItems.length > 0
+                                    ) {
+                                        e.preventDefault();
+                                        setMentionSelectedIndex(
+                                            (activeMentionIndex -
+                                                1 +
+                                                filteredMentionItems.length) %
+                                                filteredMentionItems.length,
+                                        );
+                                        return;
+                                    }
+                                    if (
+                                        (e.key === "Tab" ||
+                                            (e.key === "Enter" && !e.shiftKey)) &&
+                                        filteredMentionItems.length > 0
+                                    ) {
+                                        e.preventDefault();
+                                        executeMentionItem(
+                                            filteredMentionItems[
+                                                activeMentionIndex
+                                            ],
+                                            mentionTrigger,
                                         );
                                         return;
                                     }

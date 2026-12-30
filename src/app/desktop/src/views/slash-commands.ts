@@ -10,7 +10,6 @@ export type BuiltinSlashCommandId =
     | "new"
     | "clear"
     | "folder"
-    | "agent"
     | "model"
     | "mode"
     | "effort"
@@ -37,7 +36,6 @@ export interface SlashCommandLabels {
     newDesc: string;
     clearDesc: string;
     folderDesc: string;
-    agentDesc: string;
     modelDesc: string;
     modeDesc: string;
     effortDesc: string;
@@ -120,14 +118,6 @@ export const buildSlashCommands = (options: {
     }
 
     builtins.push(
-        {
-            id: "builtin:agent",
-            builtinId: "agent",
-            name: "agent",
-            aliases: ["智能体"],
-            group: "builtin",
-            description: options.labels.agentDesc,
-        },
         {
             id: "builtin:model",
             builtinId: "model",

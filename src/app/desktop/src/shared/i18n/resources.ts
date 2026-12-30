@@ -111,7 +111,6 @@ export interface UiDictionary {
             newDesc: string;
             clearDesc: string;
             folderDesc: string;
-            agentDesc: string;
             modelDesc: string;
             modeDesc: string;
             effortDesc: string;
@@ -120,6 +119,14 @@ export interface UiDictionary {
             hintNavigate: string;
             hintSelect: string;
             hintClose: string;
+        };
+        mention: {
+            groupFile: string;
+            groupAgent: string;
+            activeBadge: string;
+            empty: string;
+            loadingFiles: string;
+            switchedAgent: (name: string) => string;
         };
         drawerLabel: string;
         tabArtifacts: string;
@@ -373,7 +380,6 @@ export const resources: Record<AppLocale, UiDictionary> = {
                 newDesc: "新建一段对话",
                 clearDesc: "清空当前草稿、文件与技能",
                 folderDesc: "切换当前对话的工作文件夹",
-                agentDesc: "切换当前使用的智能体",
                 modelDesc: "打开模型选择器",
                 modeDesc: "切换协作模式（plan / ask / auto）",
                 effortDesc: "调整思考深度（default / low / medium / high / max）",
@@ -382,6 +388,14 @@ export const resources: Record<AppLocale, UiDictionary> = {
                 hintNavigate: "切换",
                 hintSelect: "选用",
                 hintClose: "关闭",
+            },
+            mention: {
+                groupFile: "当前目录文件",
+                groupAgent: "切换智能体",
+                activeBadge: "当前",
+                empty: "没有匹配的文件或智能体",
+                loadingFiles: "正在读取目录文件…",
+                switchedAgent: (name) => `已切换为 ${name}`,
             },
             claudeRoleHint: "辅助与子任务默认同步使用此模型",
             claudeRoleCustomize: "自定义分配",
@@ -679,7 +693,6 @@ export const resources: Record<AppLocale, UiDictionary> = {
                 newDesc: "Start a new conversation",
                 clearDesc: "Clear draft text, files, and skills",
                 folderDesc: "Switch the conversation folder",
-                agentDesc: "Switch the active agent",
                 modelDesc: "Open the model selector",
                 modeDesc: "Switch mode (plan / ask / auto)",
                 hintNavigate: "Navigate",
@@ -688,6 +701,14 @@ export const resources: Record<AppLocale, UiDictionary> = {
                 effortDesc: "Set thinking effort (default / low / medium / high / max)",
                 stopDesc: "Stop the running task",
                 effortUnsupported: "This thinking effort level is not supported by the current model",
+            },
+            mention: {
+                groupFile: "Workspace files",
+                groupAgent: "Switch agent",
+                activeBadge: "Current",
+                empty: "No matching files or agents",
+                loadingFiles: "Loading workspace files…",
+                switchedAgent: (name) => `Switched to ${name}`,
             },
             attachFile: "Attach",
             drawerLabel: "Results & Files",
