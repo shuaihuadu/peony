@@ -16,6 +16,7 @@ import {
     type ExecutionMode,
     type ReasoningEffort,
     type ReplyFeedback,
+    type SkillDescriptor,
     type StreamedTaskEvent,
 } from "../shared/network/host-client";
 import { useAppStore } from "../stores/app-store";
@@ -34,6 +35,19 @@ import {
 } from "./agent-role-models";
 import { ModelSelectorPopover } from "./model-selector-popover";
 import { ReasoningEffortPopover } from "./reasoning-effort-popover";
+import {
+    buildSlashCommands,
+    composePromptWithSkills,
+    filterSlashCommands,
+    parseDirectSlashCommand,
+    parseEffortArgument,
+    parseModeArgument,
+    parseSlashTrigger,
+    removeSlashTrigger,
+    type SlashCommandItem,
+    type SlashTriggerMatch,
+} from "./slash-commands";
+import { SlashCommandPopover } from "./slash-command-popover";
 import { TaskListRow } from "./task-list-row";
 
 const taskPageSize = 20;
@@ -92,6 +106,9 @@ export function HomeView() {
     const [draftMode, setDraftMode] = useState<ExecutionMode>("AskBeforeEdit");
     const [prompt, setPrompt] = useState("");
     const [attachedFiles, setAttachedFiles] = useState<string[]>([]);
+    const [selectedSkills, setSelectedSkills] = useState<SkillDescriptor[]>([]);
+    const [slashTrigger, setSlashTrigger] = useState<SlashTriggerMatch | null>(null);
+    const [slashSelectedIndex, setSlashSelectedIndex] = useState(0);
     const [previewSelection, setPreviewSelection] = useState<{ taskId: string; artifactId: string } | null>(null);
     const [openPopover, setOpenPopover] = useState<
         "folder" | "agent" | "model" | "reasoning" | "mode" | null
@@ -139,6 +156,11 @@ export function HomeView() {
     const profilesQuery = useQuery({
         queryKey: ["profiles"],
         queryFn: hostClient.listProfiles,
+    });
+    const skillsQuery = useQuery({
+        queryKey: ["skills"],
+        queryFn: hostClient.listSkills,
+        staleTime: 60_000,
     });
     const stopTask = useMutation({
         mutationFn: hostClient.cancelTask,
@@ -629,14 +651,173 @@ export function HomeView() {
         }
     };
 
+    const slashCommands = useMemo(
+        () =>
+            buildSlashCommands({
+                skills: skillsQuery.data ?? [],
+                isExecuting,
+                canChooseFolder,
+                hasReasoningStops: reasoningStops.length > 0,
+                labels: {
+                    newDesc: t.home.slash.newDesc,
+                    clearDesc: t.home.slash.clearDesc,
+                    folderDesc: t.home.slash.folderDesc,
+                    agentDesc: t.home.slash.agentDesc,
+                    modelDesc: t.home.slash.modelDesc,
+                    modeDesc: t.home.slash.modeDesc,
+                    effortDesc: t.home.slash.effortDesc,
+                    stopDesc: t.home.slash.stopDesc,
+                },
+            }),
+        [
+            skillsQuery.data,
+            isExecuting,
+            canChooseFolder,
+            reasoningStops.length,
+            t.home.slash,
+        ],
+    );
+
+    const filteredSlashCommands = useMemo(
+        () =>
+            slashTrigger
+                ? filterSlashCommands(slashCommands, slashTrigger.query)
+                : [],
+        [slashCommands, slashTrigger],
+    );
+
+    const activeSlashIndex =
+        filteredSlashCommands.length > 0
+            ? Math.min(slashSelectedIndex, filteredSlashCommands.length - 1)
+            : 0;
+
+    const executeSlashCommand = (
+        command: SlashCommandItem,
+        rawArgs = "",
+        activeTrigger: SlashTriggerMatch | null = null,
+    ) => {
+        setSlashTrigger(null);
+        setSlashSelectedIndex(0);
+
+        if (command.skill) {
+            const pickedSkill = command.skill;
+            setSelectedSkills((current) =>
+                current.some((item) => item.id === pickedSkill.id)
+                    ? current
+                    : [...current, pickedSkill],
+            );
+            setPrompt((current) =>
+                activeTrigger ? removeSlashTrigger(current, activeTrigger) : "",
+            );
+            return;
+        }
+
+        const clearInput = () =>
+            setPrompt((current) =>
+                activeTrigger ? removeSlashTrigger(current, activeTrigger) : "",
+            );
+
+        switch (command.builtinId) {
+            case "new":
+                setSelectedTaskId(null);
+                setPrompt("");
+                setAttachedFiles([]);
+                setSelectedSkills([]);
+                setOpenPopover(null);
+                break;
+            case "clear":
+                setPrompt("");
+                setAttachedFiles([]);
+                setSelectedSkills([]);
+                break;
+            case "folder":
+                clearInput();
+                if (canChooseFolder) {
+                    setOpenPopover("folder");
+                }
+                break;
+            case "agent":
+                clearInput();
+                setOpenPopover("agent");
+                break;
+            case "model":
+                clearInput();
+                setOpenPopover("model");
+                break;
+            case "mode": {
+                clearInput();
+                const parsedMode = rawArgs ? parseModeArgument(rawArgs) : null;
+                if (parsedMode) {
+                    setDraftMode(parsedMode);
+                    showToast(t.home.modes[parsedMode].label);
+                } else {
+                    setOpenPopover("mode");
+                }
+                break;
+            }
+            case "effort": {
+                clearInput();
+                if (rawArgs) {
+                    const parsedEffort = parseEffortArgument(rawArgs);
+                    if (
+                        parsedEffort.matched &&
+                        (parsedEffort.value === null ||
+                            reasoningStops.some(
+                                (stop) => stop.value === parsedEffort.value,
+                            ))
+                    ) {
+                        setDraftReasoningEffort(parsedEffort.value);
+                        const label =
+                            reasoningStops.find(
+                                (stop) => stop.value === parsedEffort.value,
+                            )?.label ?? t.home.reasoningDefault;
+                        showToast(`${t.home.reasoningTitle} · ${label}`);
+                    } else {
+                        showToast(t.home.slash.effortUnsupported);
+                    }
+                } else if (reasoningStops.length > 0) {
+                    setOpenPopover("reasoning");
+                }
+                break;
+            }
+            case "stop":
+                clearInput();
+                if (activeTask && isExecuting) {
+                    stopTask.mutate(activeTask.id);
+                }
+                break;
+            default:
+                break;
+        }
+    };
+
     const handleSend = async () => {
         const trimmed = prompt.trim();
-        if (!trimmed || isExecuting || sending || savingWorkspace || (selectedTaskId && !activeTask)) return;
+        const directSlash = parseDirectSlashCommand(trimmed);
+        if (directSlash && selectedSkills.length === 0) {
+            const matchedBuiltin = slashCommands.find(
+                (item) =>
+                    item.group === "builtin" &&
+                    (item.name === directSlash.commandName ||
+                        item.aliases.some(
+                            (alias) =>
+                                alias.toLowerCase() === directSlash.commandName,
+                        )),
+            );
+            if (matchedBuiltin) {
+                executeSlashCommand(matchedBuiltin, directSlash.args, null);
+                return;
+            }
+        }
+
+        const effectivePrompt = composePromptWithSkills(trimmed, selectedSkills);
+        if (!effectivePrompt || isExecuting || sending || savingWorkspace || (selectedTaskId && !activeTask)) return;
         if (!activeFolderId && !supportsFolderlessChat) {
             showToast(t.home.agentNeedsFolder);
             return;
         }
 
+        setSlashTrigger(null);
         setSending(true);
         const chosenProviderId =
             effectiveModelChoice?.kind === "peony"
@@ -664,7 +845,7 @@ export function HomeView() {
             if (!activeTask) {
                 const created = await hostClient.createTask({
                     folderId: activeFolderId,
-                    prompt: trimmed,
+                    prompt: effectivePrompt,
                     agentId: draftAgentId,
                     executionMode: activeFolderId ? draftMode : "PlanOnly",
                     ...(chosenProviderId ? { modelProviderId: chosenProviderId } : {}),
@@ -675,6 +856,7 @@ export function HomeView() {
                 });
                 setPrompt((current) => current === prompt ? "" : current);
                 setAttachedFiles((current) => current === attachedFiles ? [] : current);
+                setSelectedSkills((current) => current === selectedSkills ? [] : current);
                 queryClient.setQueryData(["tasks", "detail", created.id], created);
                 setTaskPageNumber(1);
                 taskListRef.current?.scrollTo(0, 0);
@@ -683,7 +865,7 @@ export function HomeView() {
             } else {
                 await hostClient.sendTaskMessage(
                     activeTask.id,
-                    trimmed,
+                    effectivePrompt,
                     activeFolderId,
                     filesToSend,
                     chosenProviderId,
@@ -694,6 +876,7 @@ export function HomeView() {
                 if (useAppStore.getState().selectedTaskId === activeTask.id) {
                     setPrompt((current) => current === prompt ? "" : current);
                     setAttachedFiles((current) => current === attachedFiles ? [] : current);
+                    setSelectedSkills((current) => current === selectedSkills ? [] : current);
                 }
                 await queryClient.invalidateQueries({ queryKey: ["tasks"] });
             }
@@ -1201,13 +1384,62 @@ export function HomeView() {
 
                 <div className="composer-area">
                     <div className="composer-box">
+                        {slashTrigger && (
+                            <SlashCommandPopover
+                                commands={filteredSlashCommands}
+                                query={slashTrigger.query}
+                                selectedIndex={activeSlashIndex}
+                                onHoverIndex={setSlashSelectedIndex}
+                                onSelect={(command) =>
+                                    executeSlashCommand(
+                                        command,
+                                        "",
+                                        slashTrigger,
+                                    )
+                                }
+                                groupLabels={{
+                                    builtin: t.home.slash.groupBuiltin,
+                                    skill: t.home.slash.groupSkill,
+                                }}
+                                emptyLabel={t.home.slash.empty}
+                                footerHints={{
+                                    navigate: t.home.slash.hintNavigate,
+                                    select: t.home.slash.hintSelect,
+                                    close: t.home.slash.hintClose,
+                                }}
+                            />
+                        )}
                         {activeTask && todos && todos.items.length > 0 && clearedTodos[activeTask.id] !== todos.seq && (
                             <ConversationTodos key={activeTask.id} items={todos.items} title={t.home.runTodos}
                                 clearLabel={t.home.clearRunTodos} statusLabels={t.home.toolStatus}
                                 onClear={() => setClearedTodos((current) => ({ ...current, [activeTask.id]: todos.seq }))} />
                         )}
-                        {attachedFiles.length > 0 && (
+                        {(selectedSkills.length > 0 || attachedFiles.length > 0) && (
                             <div className="attached-files">
+                                {selectedSkills.map((skill) => (
+                                    <span
+                                        key={`skill:${skill.id}`}
+                                        className="attached-chip attached-skill-chip"
+                                        title={skill.sourcePath}
+                                    >
+                                        <span>
+                                            {`${t.home.slash.skillChipPrefix}: /${skill.name}`}
+                                        </span>
+                                        <button
+                                            type="button"
+                                            onClick={() =>
+                                                setSelectedSkills((current) =>
+                                                    current.filter(
+                                                        (item) =>
+                                                            item.id !== skill.id,
+                                                    ),
+                                                )
+                                            }
+                                        >
+                                            ×
+                                        </button>
+                                    </span>
+                                ))}
                                 {attachedFiles.map((file) => {
                                     const label =
                                         file.split(/[\\/]/).pop() || file;
@@ -1241,14 +1473,70 @@ export function HomeView() {
                             rows={2}
                             value={prompt}
                             placeholder={t.home.placeholder}
-                            onChange={(e) => setPrompt(e.target.value)}
+                            onChange={(e) => {
+                                const nextValue = e.target.value;
+                                setPrompt(nextValue);
+                                const nextTrigger = parseSlashTrigger(
+                                    nextValue,
+                                    e.target.selectionStart ?? nextValue.length,
+                                );
+                                setSlashTrigger(nextTrigger);
+                                setSlashSelectedIndex(0);
+                            }}
                             onKeyDown={(e) => {
                                 if (
-                                    e.key === "Enter" &&
-                                    !e.shiftKey &&
-                                    !e.nativeEvent.isComposing &&
-                                    e.nativeEvent.keyCode !== 229
+                                    e.nativeEvent.isComposing ||
+                                    e.nativeEvent.keyCode === 229
                                 ) {
+                                    return;
+                                }
+                                if (slashTrigger) {
+                                    if (e.key === "Escape") {
+                                        e.preventDefault();
+                                        setSlashTrigger(null);
+                                        return;
+                                    }
+                                    if (
+                                        e.key === "ArrowDown" &&
+                                        filteredSlashCommands.length > 0
+                                    ) {
+                                        e.preventDefault();
+                                        setSlashSelectedIndex(
+                                            (activeSlashIndex + 1) %
+                                                filteredSlashCommands.length,
+                                        );
+                                        return;
+                                    }
+                                    if (
+                                        e.key === "ArrowUp" &&
+                                        filteredSlashCommands.length > 0
+                                    ) {
+                                        e.preventDefault();
+                                        setSlashSelectedIndex(
+                                            (activeSlashIndex -
+                                                1 +
+                                                filteredSlashCommands.length) %
+                                                filteredSlashCommands.length,
+                                        );
+                                        return;
+                                    }
+                                    if (
+                                        (e.key === "Tab" ||
+                                            (e.key === "Enter" && !e.shiftKey)) &&
+                                        filteredSlashCommands.length > 0
+                                    ) {
+                                        e.preventDefault();
+                                        executeSlashCommand(
+                                            filteredSlashCommands[
+                                                activeSlashIndex
+                                            ],
+                                            "",
+                                            slashTrigger,
+                                        );
+                                        return;
+                                    }
+                                }
+                                if (e.key === "Enter" && !e.shiftKey) {
                                     e.preventDefault();
                                     void handleSend();
                                 }

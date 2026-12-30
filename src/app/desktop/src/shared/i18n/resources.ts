@@ -103,6 +103,24 @@ export interface UiDictionary {
         reasoningExtraHigh: string;
         reasoningMax: string;
         reasoningHints: Record<"default" | "None" | "Low" | "Medium" | "High" | "ExtraHigh", string>;
+        slash: {
+            groupBuiltin: string;
+            groupSkill: string;
+            empty: string;
+            skillChipPrefix: string;
+            newDesc: string;
+            clearDesc: string;
+            folderDesc: string;
+            agentDesc: string;
+            modelDesc: string;
+            modeDesc: string;
+            effortDesc: string;
+            stopDesc: string;
+            effortUnsupported: string;
+            hintNavigate: string;
+            hintSelect: string;
+            hintClose: string;
+        };
         drawerLabel: string;
         tabArtifacts: string;
         tabChanges: string;
@@ -347,6 +365,24 @@ export const resources: Record<AppLocale, UiDictionary> = {
             noCustomModels: "暂未添加模型",
             loadingModels: "正在加载模型列表…",
             reloadModels: "重新加载",
+            slash: {
+                groupBuiltin: "快捷操作",
+                groupSkill: "本机技能",
+                empty: "没有匹配的命令（可直接回车发送给智能体）",
+                skillChipPrefix: "技能",
+                newDesc: "新建一段对话",
+                clearDesc: "清空当前草稿、文件与技能",
+                folderDesc: "切换当前对话的工作文件夹",
+                agentDesc: "切换当前使用的智能体",
+                modelDesc: "打开模型选择器",
+                modeDesc: "切换协作模式（plan / ask / auto）",
+                effortDesc: "调整思考深度（default / low / medium / high / max）",
+                stopDesc: "停止当前正在执行的任务",
+                effortUnsupported: "当前模型不支持该思考深度档位",
+                hintNavigate: "切换",
+                hintSelect: "选用",
+                hintClose: "关闭",
+            },
             claudeRoleHint: "辅助与子任务默认同步使用此模型",
             claudeRoleCustomize: "自定义分配",
             claudeRoleCollapse: "收起",
@@ -635,6 +671,24 @@ export const resources: Record<AppLocale, UiDictionary> = {
             deleteTaskBusy: "Stop the conversation before deleting it.",
             taskActionFailed: "The change was not saved. Try again.",
             addFolder: "Change conversation folder",
+            slash: {
+                groupBuiltin: "Quick actions",
+                groupSkill: "Local skills",
+                empty: "No matching command (press Enter to send as-is)",
+                skillChipPrefix: "Skill",
+                newDesc: "Start a new conversation",
+                clearDesc: "Clear draft text, files, and skills",
+                folderDesc: "Switch the conversation folder",
+                agentDesc: "Switch the active agent",
+                modelDesc: "Open the model selector",
+                modeDesc: "Switch mode (plan / ask / auto)",
+                hintNavigate: "Navigate",
+                hintSelect: "Select",
+                hintClose: "Close",
+                effortDesc: "Set thinking effort (default / low / medium / high / max)",
+                stopDesc: "Stop the running task",
+                effortUnsupported: "This thinking effort level is not supported by the current model",
+            },
             attachFile: "Attach",
             drawerLabel: "Results & Files",
             claudeRoleHint: "Helper & sub-tasks follow this model by default",

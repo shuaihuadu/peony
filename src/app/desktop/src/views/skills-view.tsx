@@ -11,7 +11,6 @@ export function SkillsView() {
   const t = resources[locale];
   const copy = viewCopy[locale];
 
-  const [newPath, setNewPath] = useState("");
   const [creatingMcp, setCreatingMcp] = useState(false);
   const [mcpName, setMcpName] = useState("");
   const [mcpType, setMcpType] = useState<McpTransportType>("Stdio");
@@ -36,30 +35,20 @@ export function SkillsView() {
     { id: "connectors", label: t.skills.navConnectors },
   ];
 
-  const handleAddPath = async (explicitPath?: string) => {
-    const trimmed = (explicitPath ?? newPath).trim();
-    if (!trimmed) return;
-    try {
-      await hostClient.addSkillPath(trimmed);
-      setNewPath("");
-      await queryClient.invalidateQueries({ queryKey: ["skill-paths"] });
-      await queryClient.invalidateQueries({ queryKey: ["skills"] });
-      showToast(copy.skills.pathAdded(trimmed));
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : String(err));
-    }
-  };
-
-  const handleBrowseSkillPath = async () => {
+  const handleAddSkillDirectory = async () => {
     try {
       let picked: string | null = null;
       if (window.peonyai?.selectDirectory) {
         picked = await window.peonyai.selectDirectory();
       } else {
-        picked = window.prompt(copy.skills.pathPrompt, newPath)?.trim() || null;
+        picked = window.prompt(copy.skills.pathPrompt)?.trim() || null;
       }
-      if (!picked) return;
-      await handleAddPath(picked);
+      const trimmed = picked?.trim();
+      if (!trimmed) return;
+      await hostClient.addSkillPath(trimmed);
+      await queryClient.invalidateQueries({ queryKey: ["skill-paths"] });
+      await queryClient.invalidateQueries({ queryKey: ["skills"] });
+      showToast(copy.skills.pathAdded(trimmed));
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err));
     }
@@ -174,23 +163,16 @@ export function SkillsView() {
                   <h2>{t.skills.navPaths}</h2>
                   <p>{copy.skills.pathsDescription}</p>
                 </div>
+                <button
+                  className="btn-primary"
+                  type="button"
+                  onClick={() => void handleAddSkillDirectory()}
+                >
+                  {copy.skills.addDirectory}
+                </button>
               </div>
               <div className="studio-group">
                 <h3 className="studio-group-title">{copy.skills.configuredPaths}</h3>
-                <div className="path-add-bar" style={{ gridTemplateColumns: "minmax(0, 1fr) auto auto" }}>
-                  <input
-                    className="form-input"
-                    value={newPath}
-                    placeholder={copy.skills.pathPlaceholder}
-                    onChange={(e) => setNewPath(e.target.value)}
-                  />
-                  <button className="btn-secondary" type="button" onClick={() => void handleBrowseSkillPath()}>
-                    {copy.common.chooseDirectory}
-                  </button>
-                  <button className="btn-primary" type="button" onClick={() => void handleAddPath()}>
-                    {t.common.add}
-                  </button>
-                </div>
                 {skillPaths.map((sp) => (
                   <div key={sp.id} className="path-row">
                     <div className="path-row-left">
