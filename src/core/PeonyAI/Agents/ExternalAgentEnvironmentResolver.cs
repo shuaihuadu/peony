@@ -36,8 +36,13 @@ public sealed class ExternalAgentEnvironmentResolver(
             return request.EnvironmentVariables;
         }
 
+        if (string.IsNullOrWhiteSpace(request.ModelProviderId) && !strategy.AutoFallbackToDefaultProvider)
+        {
+            return request.EnvironmentVariables;
+        }
+
         IReadOnlyList<ModelProviderConfig> providers = await store.ListModelProvidersAsync(cancellationToken).ConfigureAwait(false);
-        // 若任务显式指定了模型提供方，则严格按编号查找；未指定时自动选用第一个已启用的 AI 模型。
+        // 若任务显式指定了模型提供方，则严格按编号查找；仅在策略要求必选 Peony 模型时自动回退到第一个已启用模型。
         ModelProviderConfig? provider = !string.IsNullOrWhiteSpace(request.ModelProviderId)
             ? providers.FirstOrDefault(p => string.Equals(p.Id, request.ModelProviderId, StringComparison.OrdinalIgnoreCase))
             : providers.FirstOrDefault(static p => p.Enabled);
@@ -83,6 +88,16 @@ public sealed class ExternalAgentEnvironmentResolver(
         if (!list.Any(static s => s is PiAgentEnvironmentStrategy))
         {
             list.Add(new PiAgentEnvironmentStrategy(secretStore, hostEndpoint));
+        }
+
+        if (!list.Any(static s => s is GithubCopilotEnvironmentStrategy))
+        {
+            list.Add(new GithubCopilotEnvironmentStrategy(secretStore, hostEndpoint));
+        }
+
+        if (!list.Any(static s => s is CodexEnvironmentStrategy))
+        {
+            list.Add(new CodexEnvironmentStrategy(secretStore));
         }
 
         return list;

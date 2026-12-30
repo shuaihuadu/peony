@@ -81,7 +81,11 @@ export interface UiDictionary {
         attachFile: string;
         defaultModel: string;
         manageModels: string;
+        runtimeModelsGroup: string;
+        peonyModelsGroup: string;
+        runtimeDefaultModel: string;
         reasoningLabel: string;
+        reasoningTitle: string;
         reasoningDefault: string;
         reasoningNone: string;
         reasoningLow: string;
@@ -89,6 +93,7 @@ export interface UiDictionary {
         reasoningHigh: string;
         reasoningExtraHigh: string;
         reasoningMax: string;
+        reasoningHints: Record<"default" | "None" | "Low" | "Medium" | "High" | "ExtraHigh", string>;
         drawerLabel: string;
         tabArtifacts: string;
         tabChanges: string;
@@ -326,7 +331,11 @@ export const resources: Record<AppLocale, UiDictionary> = {
             tabChanges: "文件改动",
             defaultModel: "默认模型",
             manageModels: "管理 AI 模型",
-            reasoningLabel: "推理",
+            runtimeModelsGroup: "运行时自有模型",
+            peonyModelsGroup: "Peony AI 模型",
+            runtimeDefaultModel: "运行时默认模型",
+            reasoningLabel: "思考",
+            reasoningTitle: "思考深度",
             reasoningDefault: "默认",
             reasoningNone: "关闭",
             reasoningLow: "低",
@@ -334,6 +343,14 @@ export const resources: Record<AppLocale, UiDictionary> = {
             reasoningHigh: "高",
             reasoningExtraHigh: "极高",
             reasoningMax: "Max",
+            reasoningHints: {
+                default: "跟随当前模型的默认策略",
+                None: "直接作答，响应最快",
+                Low: "轻量思考，适合简单问题",
+                Medium: "兼顾速度与分析质量",
+                High: "深入拆解复杂任务与代码",
+                ExtraHigh: "极致深度思考，适合高难度问题",
+            },
             placeholder: "告诉 Peony 你想完成什么……",
             welcomePrefix: "你好，",
             welcomeSuffix: "今天想完成什么？",
@@ -577,7 +594,8 @@ export const resources: Record<AppLocale, UiDictionary> = {
             pinTask: "Pin",
             unpinTask: "Unpin",
             deleteTask: "Delete conversation",
-            reasoningLabel: "Effort",
+            reasoningLabel: "Thinking",
+            reasoningTitle: "Thinking depth",
             reasoningDefault: "Default",
             reasoningNone: "Off",
             reasoningLow: "Low",
@@ -585,6 +603,14 @@ export const resources: Record<AppLocale, UiDictionary> = {
             reasoningHigh: "High",
             reasoningExtraHigh: "Extra High",
             reasoningMax: "Max",
+            reasoningHints: {
+                default: "Follow the selected model's default",
+                None: "Direct answer with minimal latency",
+                Low: "Light thinking for quick tasks",
+                Medium: "Balanced speed and depth",
+                High: "Deep analysis for complex tasks",
+                ExtraHigh: "Maximum thinking depth for hard problems",
+            },
             deleteTaskDescription: "This cannot be undone. You will no longer be able to preview results or restore changes from this conversation. Files in your working folder will not be deleted.",
             deleteTaskBusy: "Stop the conversation before deleting it.",
             taskActionFailed: "The change was not saved. Try again.",
@@ -593,6 +619,9 @@ export const resources: Record<AppLocale, UiDictionary> = {
             drawerLabel: "Results & Files",
             defaultModel: "Default model",
             manageModels: "Manage AI models",
+            runtimeModelsGroup: "Runtime models",
+            peonyModelsGroup: "Peony AI models",
+            runtimeDefaultModel: "Runtime default",
             tabArtifacts: "Results",
             tabChanges: "Changes",
             previewArtifact: "Preview",

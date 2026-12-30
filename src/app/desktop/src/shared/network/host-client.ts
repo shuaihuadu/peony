@@ -14,6 +14,23 @@ export class HostRequestError extends Error {
 
 export type ExecutionMode = "PlanOnly" | "AskBeforeEdit" | "AutoHandle";
 export type ReasoningEffort = "None" | "Low" | "Medium" | "High" | "ExtraHigh";
+export type AgentModelSelectionPolicy = "PeonyOnly" | "RuntimeOrPeony" | "RuntimeOnly";
+
+export interface AgentRuntimeModelInfo {
+    id: string;
+    displayName: string;
+    description?: string | null;
+    supportedReasoningEfforts?: ReasoningEffort[] | null;
+    defaultReasoningEffort?: ReasoningEffort | null;
+}
+
+export interface AgentModelCatalog {
+    agentId: string;
+    policy: AgentModelSelectionPolicy | number;
+    runtimeModels: AgentRuntimeModelInfo[];
+    defaultReasoningEfforts?: ReasoningEffort[] | null;
+}
+
 export type ModelApiFormat =
     | "OpenAIChatCompletions"
     | "OpenAIResponses"
@@ -150,6 +167,7 @@ export interface ModelProviderConfig {
     defaultModel: string;
     enabled: boolean;
     updatedAt: string;
+    supportedReasoningEfforts?: ReasoningEffort[];
 }
 
 export interface ModelProviderPreset {
@@ -375,6 +393,10 @@ export const hostClient = {
         requestJson<{ status: string; database: string }>("/health", { signal }),
 
     listAgents: () => requestJson<AgentsResponse>("/api/agents"),
+    getAgentModels: (id: string) =>
+        requestJson<AgentModelCatalog>(
+            `/api/agents/${encodeURIComponent(id)}/models`,
+        ),
     checkAgentUpdates: () =>
         requestJson<Record<string, AgentUpdateInfo>>("/api/agents/updates"),
     installAgent: (id: string) =>

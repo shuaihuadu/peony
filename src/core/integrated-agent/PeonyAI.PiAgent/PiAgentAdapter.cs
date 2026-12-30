@@ -8,7 +8,7 @@ namespace PeonyAI.PiAgent;
 /// Pi Agent 本机智能体运行时适配器。
 /// </summary>
 /// <param name="processRunner">外部进程运行器。</param>
-public sealed class PiAgentAdapter(IExternalProcessRunner processRunner) : IAgentAdapter
+public sealed class PiAgentAdapter(IExternalProcessRunner processRunner) : IAgentAdapter, IRuntimeModelCatalogProvider
 {
     private const string PeonyProviderId = "peony";
     private const string BaseUrlEnvVar = "PEONYAI_PI_BASE_URL";
@@ -25,6 +25,17 @@ public sealed class PiAgentAdapter(IExternalProcessRunner processRunner) : IAgen
 
     /// <inheritdoc />
     public AgentDescriptor Descriptor => descriptorInstance;
+
+    /// <inheritdoc />
+    public AgentModelSelectionPolicy ModelSelectionPolicy => AgentModelSelectionPolicy.PeonyOnly;
+
+    /// <inheritdoc />
+    public IReadOnlyList<AgentReasoningEffort> DefaultReasoningEfforts =>
+        [AgentReasoningEffort.None, AgentReasoningEffort.Low, AgentReasoningEffort.Medium, AgentReasoningEffort.High, AgentReasoningEffort.ExtraHigh];
+
+    /// <inheritdoc />
+    public Task<IReadOnlyList<AgentRuntimeModelInfo>> ListRuntimeModelsAsync(CancellationToken cancellationToken = default) =>
+        Task.FromResult<IReadOnlyList<AgentRuntimeModelInfo>>([]);
 
     /// <inheritdoc />
     public Task<AgentAvailability> CheckAvailabilityAsync(CancellationToken cancellationToken = default)

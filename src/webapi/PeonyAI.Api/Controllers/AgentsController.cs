@@ -15,6 +15,14 @@ public sealed class AgentsController(AgentService service) : ControllerBase
     public async Task<IActionResult> GetCatalogAsync(CancellationToken ct) =>
         this.Ok(await service.GetCatalogAsync(ct).ConfigureAwait(false));
 
+    /// <summary>获取指定智能体的模型选择策略与运行时自有模型列表。</summary>
+    /// <param name="id">智能体标识。</param>
+    /// <param name="ct">取消令牌。</param>
+    /// <returns>模型选择策略及运行时自有模型列表。</returns>
+    [HttpGet("{id}/models")]
+    public async Task<IActionResult> GetModelsAsync(string id, CancellationToken ct) =>
+        this.Ok(await service.GetModelCatalogAsync(id, ct).ConfigureAwait(false));
+
     /// <summary>安装运行时。</summary>
     /// <param name="id">运行时标识。</param>
     /// <param name="ct">取消令牌。</param>

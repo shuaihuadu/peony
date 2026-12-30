@@ -6,8 +6,11 @@ namespace PeonyAI.GithubCopilot;
 /// GitHub Copilot 本机智能体运行时适配器，基于官方 <c>Microsoft.Copilot.SDK</c> 实现流式输出、会话续跑与权限审批桥接。
 /// </summary>
 /// <param name="approvalPolicy">统一审批决策策略。</param>
-public sealed class GithubCopilotAgentAdapter(IApprovalPolicy approvalPolicy) : IAgentAdapter
+public sealed class GithubCopilotAgentAdapter(IApprovalPolicy approvalPolicy) : IAgentAdapter, IRuntimeModelCatalogProvider
 {
+    private const string BaseUrlEnvVar = "PEONYAI_COPILOT_BASE_URL";
+    private const string ApiKeyEnvVar = "PEONYAI_COPILOT_API_KEY";
+
     private static readonly AgentDescriptor descriptorInstance = new(
         "github-copilot",
         "GitHub Copilot",
@@ -18,6 +21,76 @@ public sealed class GithubCopilotAgentAdapter(IApprovalPolicy approvalPolicy) : 
 
     /// <inheritdoc />
     public AgentDescriptor Descriptor => descriptorInstance;
+
+    /// <inheritdoc />
+    public AgentModelSelectionPolicy ModelSelectionPolicy => AgentModelSelectionPolicy.RuntimeOrPeony;
+
+    /// <inheritdoc />
+    public IReadOnlyList<AgentReasoningEffort> DefaultReasoningEfforts =>
+        [AgentReasoningEffort.Low, AgentReasoningEffort.Medium, AgentReasoningEffort.High, AgentReasoningEffort.ExtraHigh];
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<AgentRuntimeModelInfo>> ListRuntimeModelsAsync(CancellationToken cancellationToken = default)
+    {
+        using CancellationTokenSource timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(15));
+
+        try
+        {
+            await using CopilotClient client = CreateClient();
+            await client.StartAsync(timeout.Token).ConfigureAwait(false);
+            var models = await client.ListModelsAsync(timeout.Token).ConfigureAwait(false);
+            List<AgentRuntimeModelInfo> result = [];
+            HashSet<string> seen = new(StringComparer.OrdinalIgnoreCase);
+            foreach (var model in models)
+            {
+                if (string.IsNullOrWhiteSpace(model.Id) || !seen.Add(model.Id))
+                {
+                    continue;
+                }
+
+                IReadOnlyList<AgentReasoningEffort>? efforts;
+                if (model.Capabilities?.Supports?.ReasoningEffort == false)
+                {
+                    efforts = [];
+                }
+                else if (model.SupportedReasoningEfforts is not null)
+                {
+                    List<AgentReasoningEffort> parsedList = [];
+                    foreach (string raw in model.SupportedReasoningEfforts)
+                    {
+                        if (ParseReasoningEffort(raw) is AgentReasoningEffort parsed && !parsedList.Contains(parsed))
+                        {
+                            parsedList.Add(parsed);
+                        }
+                    }
+
+                    efforts = parsedList;
+                }
+                else
+                {
+                    efforts = null;
+                }
+
+                result.Add(new AgentRuntimeModelInfo(
+                    model.Id,
+                    string.IsNullOrWhiteSpace(model.Name) ? model.Id : model.Name,
+                    model.Vendor,
+                    efforts,
+                    ParseReasoningEffort(model.DefaultReasoningEffort)));
+            }
+
+            return result;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception)
+        {
+            return [];
+        }
+    }
 
     /// <inheritdoc />
     public async Task<AgentAvailability> CheckAvailabilityAsync(CancellationToken cancellationToken = default)
@@ -103,11 +176,13 @@ public sealed class GithubCopilotAgentAdapter(IApprovalPolicy approvalPolicy) : 
             await using CopilotClient client = CreateClient(request.FolderPath);
             await client.StartAsync(cancellationToken).ConfigureAwait(false);
 
-            SessionInferenceOptions inferenceOptions = CreateInferenceOptions(request.ReasoningEffort);
+            SessionInferenceOptions inferenceOptions = CreateInferenceOptions(request);
+            string? selectedModel = !string.IsNullOrWhiteSpace(request.ModelId) ? request.ModelId.Trim() : null;
             await using CopilotSession session = string.IsNullOrWhiteSpace(request.ExternalSessionId)
                 ? await client.CreateSessionAsync(
                     new CreateSessionOptions
                     {
+                        Model = selectedModel,
                         WorkingDirectory = request.FolderPath,
                         Events = new() { Streaming = true },
                         Permissions = new() { OnRequest = HandlePermissionAsync },
@@ -118,6 +193,7 @@ public sealed class GithubCopilotAgentAdapter(IApprovalPolicy approvalPolicy) : 
                     request.ExternalSessionId,
                     new ResumeSessionOptions
                     {
+                        Model = selectedModel,
                         WorkingDirectory = request.FolderPath,
                         Events = new() { Streaming = true },
                         Permissions = new() { OnRequest = HandlePermissionAsync },
@@ -191,9 +267,9 @@ public sealed class GithubCopilotAgentAdapter(IApprovalPolicy approvalPolicy) : 
         }
     }
 
-    private static SessionInferenceOptions CreateInferenceOptions(AgentReasoningEffort? effort)
+    private static SessionInferenceOptions CreateInferenceOptions(AgentRunRequest request)
     {
-        string? mapped = effort switch
+        string? mapped = request.ReasoningEffort switch
         {
             AgentReasoningEffort.Low => "low",
             AgentReasoningEffort.Medium => "medium",
@@ -201,8 +277,41 @@ public sealed class GithubCopilotAgentAdapter(IApprovalPolicy approvalPolicy) : 
             AgentReasoningEffort.ExtraHigh => "xhigh",
             _ => null,
         };
-        return mapped is null ? new SessionInferenceOptions() : new SessionInferenceOptions { ReasoningEffort = mapped };
+        SessionInferenceOptions options = mapped is null
+            ? new SessionInferenceOptions()
+            : new SessionInferenceOptions { ReasoningEffort = mapped };
+
+        if (request.EnvironmentVariables is not null
+            && request.EnvironmentVariables.TryGetValue(BaseUrlEnvVar, out string? baseUrl)
+            && !string.IsNullOrWhiteSpace(baseUrl))
+        {
+            request.EnvironmentVariables.TryGetValue(ApiKeyEnvVar, out string? apiKey);
+            options.Providers =
+            [
+                new Microsoft.Copilot.NamedProviderConfig
+                {
+                    Name = "peony",
+                    Type = "anthropic",
+                    BaseUrl = baseUrl.Trim(),
+                    ApiKey = apiKey,
+                },
+            ];
+            options.DefaultProvider = "peony";
+        }
+
+        return options;
     }
+
+    private static AgentReasoningEffort? ParseReasoningEffort(string? value) =>
+        value?.Trim().ToLowerInvariant() switch
+        {
+            "none" or "off" => AgentReasoningEffort.None,
+            "minimal" or "low" => AgentReasoningEffort.Low,
+            "medium" => AgentReasoningEffort.Medium,
+            "high" => AgentReasoningEffort.High,
+            "xhigh" or "max" => AgentReasoningEffort.ExtraHigh,
+            _ => null,
+        };
 
     private static CopilotClient CreateClient(string? workingDirectory = null)
     {

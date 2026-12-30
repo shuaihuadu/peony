@@ -425,6 +425,8 @@ sequenceDiagram
 
 ## 8. 决策更新
 
+- **2026-12-30，对话窗口智能体模型选择策略与运行时自有模型加载**：按智能体区分三类模型策略——`PeonyOnly`（Peony、自定义智能体、Pi Agent，必选 Peony「AI模型」）、`RuntimeOrPeony`（Codex、Claude Code、GitHub Copilot，可在运行时自有模型与 Peony「AI模型」间切换）、`RuntimeOnly`（Google Antigravity，仅支持自身账号模型）。新增 `GET /api/agents/{id}/models` 返回策略及运行时自有模型列表（含支持的推理程度），未传 `modelProviderId` 时 `RuntimeOrPeony` 运行时不劫持本机配置，详见 [实施范围](../04-implementation/agent-model-selection/scope.md)。
+
 - **2026-12-30，系统默认工作区与对话目录作用域**：系统默认工作区默认落于各平台标准应用数据目录下的 `workspaces` 子目录（macOS：`~/Library/Application Support/<App>/workspaces`；Windows：`%APPDATA%\<App>\workspaces`；Linux：`~/.config/<App>/workspaces`），启动时自动初始化并在个人设置中只允许修改、不允许删除或清空（空路径返回 `folder.path_required`）。新建对话默认读取系统默认工作区，从而让外部智能体无需先手动挑目录即可直接开聊；对话窗口中切换文件夹仅在当前对话生效，不会修改系统默认工作区，既有无文件夹历史会话打开时继续保持无文件夹状态。
 
 - **2026-12-22，Azure 默认凭据**：桌面端新建 Azure 配置默认选用 `DefaultAzureCredential`，既有配置和显式 Azure CLI 逻辑不变。复用 SDK 凭据链、Azure 请求认证和安全错误提示；仅向三个官方公有云资源域名发送令牌，不跟随重定向，不保存应用密钥或身份字段。新增认证名称使用已有字符串列。该决策取代此前不开放自动凭据链的限制，边界与验证见[实施范围](../04-implementation/model-api-formats/scope.md#8-azure-默认凭据)。

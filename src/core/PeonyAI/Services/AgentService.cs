@@ -10,6 +10,9 @@ namespace PeonyAI;
 /// <param name="installer">检查和安装外部智能体命令行的工具。</param>
 public sealed class AgentService(IUserDefinedAgentRepository store, AgentRegistry registry, AgentRuntimeInstaller installer)
 {
+    private static readonly TimeSpan runtimeModelCacheDuration = TimeSpan.FromMinutes(2);
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, (DateTimeOffset ExpiresAt, AgentModelCatalog Catalog)> _modelCatalogCache = new(StringComparer.OrdinalIgnoreCase);
+
     /// <summary>
     /// 确认数据库里已经初始化了默认的 Peony Agent 配置。
     /// </summary>
@@ -45,6 +48,50 @@ public sealed class AgentService(IUserDefinedAgentRepository store, AgentRegistr
                 },
             }
             : status).ToArray(), userDefinedAgents);
+    }
+
+    /// <summary>
+    /// 获取指定智能体的模型选择策略以及外部运行时本机可用的自有模型列表（带短时缓存）。
+    /// </summary>
+    /// <param name="id">智能体编号。</param>
+    /// <param name="cancellationToken">取消令牌。</param>
+    /// <returns>模型选择策略与运行时自有模型目录。</returns>
+    public async Task<AgentModelCatalog> GetModelCatalogAsync(string id, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(id);
+        string normalizedId = string.Equals(id, "peony", StringComparison.OrdinalIgnoreCase) ? "peony-agent" : id.Trim();
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        if (this._modelCatalogCache.TryGetValue(normalizedId, out (DateTimeOffset ExpiresAt, AgentModelCatalog Catalog) cached)
+            && cached.ExpiresAt > now)
+        {
+            return cached.Catalog;
+        }
+
+        IAgentAdapter? adapter = registry.FindById(normalizedId);
+        if (adapter is null && string.Equals(normalizedId, "peony-agent", StringComparison.OrdinalIgnoreCase))
+        {
+            adapter = registry.FindById("peony");
+        }
+
+        AgentModelCatalog catalog;
+        if (adapter is IRuntimeModelCatalogProvider provider)
+        {
+            IReadOnlyList<AgentRuntimeModelInfo> models = provider.ModelSelectionPolicy == AgentModelSelectionPolicy.PeonyOnly
+                ? []
+                : await provider.ListRuntimeModelsAsync(cancellationToken).ConfigureAwait(false);
+            catalog = new AgentModelCatalog(normalizedId, provider.ModelSelectionPolicy, models, provider.DefaultReasoningEfforts);
+        }
+        else
+        {
+            catalog = new AgentModelCatalog(
+                normalizedId,
+                AgentModelSelectionPolicy.PeonyOnly,
+                [],
+                [AgentReasoningEffort.None, AgentReasoningEffort.Low, AgentReasoningEffort.Medium, AgentReasoningEffort.High, AgentReasoningEffort.ExtraHigh]);
+        }
+
+        this._modelCatalogCache[normalizedId] = (now.Add(runtimeModelCacheDuration), catalog);
+        return catalog;
     }
 
     /// <summary>

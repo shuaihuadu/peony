@@ -85,6 +85,12 @@ public sealed record ModelProviderConfig(
     }
 
     /// <summary>
+    /// 获取按协议格式与常见模型名称自动推导的支持推理深度列表；返回空列表表示该模型不支持推理深度调节。
+    /// </summary>
+    public IReadOnlyList<AgentReasoningEffort> SupportedReasoningEfforts =>
+        InferSupportedReasoningEfforts(this.ApiFormat, this.EndpointType, this.DefaultModel);
+
+    /// <summary>
     /// 读取指定键的非敏感扩展参数。
     /// </summary>
     /// <param name="key">参数键名（不区分大小写）。</param>
@@ -93,6 +99,41 @@ public sealed record ModelProviderConfig(
         this._options is not null && this._options.TryGetValue(key, out string? value) && !string.IsNullOrWhiteSpace(value)
             ? value
             : null;
+
+    private static IReadOnlyList<AgentReasoningEffort> InferSupportedReasoningEfforts(
+        ModelApiFormat apiFormat,
+        ModelEndpointType endpointType,
+        string? defaultModel)
+    {
+        string model = (defaultModel ?? string.Empty).Trim().ToLowerInvariant();
+        if (apiFormat == ModelApiFormat.AnthropicMessages
+            || endpointType == ModelEndpointType.Anthropic
+            || model.Contains("claude", StringComparison.Ordinal))
+        {
+            return [AgentReasoningEffort.Low, AgentReasoningEffort.Medium, AgentReasoningEffort.High, AgentReasoningEffort.ExtraHigh];
+        }
+
+        if (apiFormat == ModelApiFormat.GeminiGenerateContent
+            || endpointType == ModelEndpointType.Google
+            || model.Contains("gemini", StringComparison.Ordinal))
+        {
+            return [AgentReasoningEffort.None, AgentReasoningEffort.Low, AgentReasoningEffort.Medium, AgentReasoningEffort.High];
+        }
+
+        if (IsKnownNonReasoningModel(model))
+        {
+            return [];
+        }
+
+        return [AgentReasoningEffort.None, AgentReasoningEffort.Low, AgentReasoningEffort.Medium, AgentReasoningEffort.High, AgentReasoningEffort.ExtraHigh];
+    }
+
+    private static bool IsKnownNonReasoningModel(string normalizedModel) =>
+        normalizedModel.StartsWith("gpt-4o", StringComparison.Ordinal)
+        || normalizedModel.StartsWith("gpt-4.1", StringComparison.Ordinal)
+        || normalizedModel.StartsWith("gpt-4-turbo", StringComparison.Ordinal)
+        || normalizedModel.StartsWith("gpt-3.5", StringComparison.Ordinal)
+        || string.Equals(normalizedModel, "deepseek-chat", StringComparison.Ordinal);
 
     /// <inheritdoc />
     public bool Equals(ModelProviderConfig? other)

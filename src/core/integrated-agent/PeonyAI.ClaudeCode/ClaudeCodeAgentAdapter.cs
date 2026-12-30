@@ -6,7 +6,7 @@ namespace PeonyAI.ClaudeCode;
 /// Anthropic Claude Code 本机智能体运行时适配器，通过 `claude -p --output-format stream-json` 对接流式事件。
 /// </summary>
 /// <param name="processRunner">外部进程运行器。</param>
-public sealed class ClaudeCodeAgentAdapter(IExternalProcessRunner processRunner) : IAgentAdapter
+public sealed class ClaudeCodeAgentAdapter(IExternalProcessRunner processRunner) : IAgentAdapter, IRuntimeModelCatalogProvider
 {
     private static readonly AgentDescriptor descriptorInstance = new(
         "claude-code",
@@ -18,6 +18,112 @@ public sealed class ClaudeCodeAgentAdapter(IExternalProcessRunner processRunner)
 
     /// <inheritdoc />
     public AgentDescriptor Descriptor => descriptorInstance;
+
+    /// <inheritdoc />
+    public AgentModelSelectionPolicy ModelSelectionPolicy => AgentModelSelectionPolicy.RuntimeOrPeony;
+
+    /// <inheritdoc />
+    public IReadOnlyList<AgentReasoningEffort> DefaultReasoningEfforts =>
+        [AgentReasoningEffort.Low, AgentReasoningEffort.Medium, AgentReasoningEffort.High, AgentReasoningEffort.ExtraHigh];
+
+    /// <inheritdoc />
+    public Task<IReadOnlyList<AgentRuntimeModelInfo>> ListRuntimeModelsAsync(CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            string settingsPath = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+                ".claude",
+                "settings.json");
+            if (!File.Exists(settingsPath))
+            {
+                return Task.FromResult<IReadOnlyList<AgentRuntimeModelInfo>>([]);
+            }
+
+            string json = File.ReadAllText(settingsPath);
+            return Task.FromResult(ParseSettingsModels(json));
+        }
+        catch (Exception)
+        {
+            return Task.FromResult<IReadOnlyList<AgentRuntimeModelInfo>>([]);
+        }
+    }
+
+    /// <summary>
+    /// 从本机 <c>~/.claude/settings.json</c> 文本中提取已配置的 Claude Code 自有模型列表。
+    /// </summary>
+    /// <param name="json">配置文件 JSON 文本。</param>
+    /// <returns>去重后的运行时自有模型列表。</returns>
+    public static IReadOnlyList<AgentRuntimeModelInfo> ParseSettingsModels(string json)
+    {
+        if (string.IsNullOrWhiteSpace(json))
+        {
+            return [];
+        }
+
+        List<AgentRuntimeModelInfo> models = [];
+        HashSet<string> seen = new(StringComparer.OrdinalIgnoreCase);
+        AgentReasoningEffort[] claudeEfforts =
+        [
+            AgentReasoningEffort.Low,
+            AgentReasoningEffort.Medium,
+            AgentReasoningEffort.High,
+            AgentReasoningEffort.ExtraHigh,
+        ];
+
+        void AddModel(string? id, string? description = null)
+        {
+            if (string.IsNullOrWhiteSpace(id))
+            {
+                return;
+            }
+
+            string trimmed = id.Trim();
+            if (seen.Add(trimmed))
+            {
+                models.Add(new AgentRuntimeModelInfo(trimmed, trimmed, description, claudeEfforts));
+            }
+        }
+
+        try
+        {
+            using JsonDocument doc = JsonDocument.Parse(json);
+            JsonElement root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object)
+            {
+                return [];
+            }
+
+            if (root.TryGetProperty("model", out JsonElement modelProp) && modelProp.ValueKind == JsonValueKind.String)
+            {
+                AddModel(modelProp.GetString(), "Claude Code default");
+            }
+
+            if (root.TryGetProperty("env", out JsonElement envProp) && envProp.ValueKind == JsonValueKind.Object)
+            {
+                string[] keys =
+                [
+                    "ANTHROPIC_MODEL",
+                    "ANTHROPIC_DEFAULT_OPUS_MODEL",
+                    "ANTHROPIC_DEFAULT_SONNET_MODEL",
+                    "ANTHROPIC_DEFAULT_HAIKU_MODEL",
+                ];
+                foreach (string key in keys)
+                {
+                    if (envProp.TryGetProperty(key, out JsonElement valProp) && valProp.ValueKind == JsonValueKind.String)
+                    {
+                        AddModel(valProp.GetString(), "Claude Code");
+                    }
+                }
+            }
+        }
+        catch (JsonException)
+        {
+            return [];
+        }
+
+        return models;
+    }
 
     /// <inheritdoc />
     public Task<AgentAvailability> CheckAvailabilityAsync(CancellationToken cancellationToken = default)

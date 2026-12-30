@@ -1,5 +1,7 @@
 // Copyright (c) ShuaiHua Du. All rights reserved.
 
+using System.Text;
+
 namespace PeonyAI.Antigravity;
 
 /// <summary>
@@ -13,7 +15,7 @@ public sealed class AntigravityAgentAdapter(
     IExternalProcessRunner processRunner,
     IStdioJsonRpcClientFactory jsonRpcClientFactory,
     IApprovalPolicy approvalPolicy,
-    IWorkspaceFileGuard fileGuard) : IAgentAdapter
+    IWorkspaceFileGuard fileGuard) : IAgentAdapter, IRuntimeModelCatalogProvider
 {
     private static readonly AgentDescriptor descriptorInstance = new(
         "antigravity",
@@ -36,6 +38,59 @@ public sealed class AntigravityAgentAdapter(
 
     /// <inheritdoc />
     public AgentDescriptor Descriptor => descriptorInstance;
+
+    /// <inheritdoc />
+    public AgentModelSelectionPolicy ModelSelectionPolicy => AgentModelSelectionPolicy.RuntimeOnly;
+
+    /// <inheritdoc />
+    public IReadOnlyList<AgentReasoningEffort> DefaultReasoningEfforts => [];
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<AgentRuntimeModelInfo>> ListRuntimeModelsAsync(CancellationToken cancellationToken = default)
+    {
+        using CancellationTokenSource timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(5));
+
+        try
+        {
+            StringBuilder stderr = new();
+            List<AgentRuntimeModelInfo> models = [];
+            HashSet<string> seen = new(StringComparer.OrdinalIgnoreCase);
+            await foreach (string line in this._processRunner.StreamLinesAsync(
+                "agy",
+                ["models"],
+                Path.GetTempPath(),
+                stderr,
+                null,
+                timeout.Token).ConfigureAwait(false))
+            {
+                string trimmed = line.Trim();
+                if (string.IsNullOrWhiteSpace(trimmed)
+                    || trimmed.StartsWith("NAME", StringComparison.OrdinalIgnoreCase)
+                    || trimmed.StartsWith("---", StringComparison.Ordinal)
+                    || trimmed.StartsWith("Error", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                string id = trimmed.Split([' ', '\t'], StringSplitOptions.RemoveEmptyEntries)[0];
+                if (!string.IsNullOrWhiteSpace(id) && seen.Add(id))
+                {
+                    models.Add(new AgentRuntimeModelInfo(id, id, "Google Antigravity"));
+                }
+            }
+
+            return models;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception)
+        {
+            return [];
+        }
+    }
 
     /// <inheritdoc />
     public Task<AgentAvailability> CheckAvailabilityAsync(CancellationToken cancellationToken = default)

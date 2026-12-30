@@ -11,8 +11,13 @@ namespace PeonyAI.Codex;
 public sealed class CodexAgentAdapter(
     IExternalProcessRunner processRunner,
     IStdioJsonRpcClientFactory jsonRpcClientFactory,
-    IApprovalPolicy approvalPolicy) : IAgentAdapter
+    IApprovalPolicy approvalPolicy) : IAgentAdapter, IRuntimeModelCatalogProvider
 {
+    private const string BaseUrlEnvVar = "PEONYAI_CODEX_BASE_URL";
+    private const string ApiKeyEnvVar = "PEONYAI_CODEX_API_KEY";
+    private const string WireApiEnvVar = "PEONYAI_CODEX_WIRE_API";
+    private const string ModelEnvVar = "PEONYAI_CODEX_MODEL";
+
     private static readonly AgentDescriptor descriptorInstance = new(
         "codex",
         "Codex",
@@ -23,6 +28,169 @@ public sealed class CodexAgentAdapter(
 
     /// <inheritdoc />
     public AgentDescriptor Descriptor => descriptorInstance;
+
+    /// <inheritdoc />
+    public AgentModelSelectionPolicy ModelSelectionPolicy => AgentModelSelectionPolicy.RuntimeOrPeony;
+
+    /// <inheritdoc />
+    public IReadOnlyList<AgentReasoningEffort> DefaultReasoningEfforts =>
+        [AgentReasoningEffort.Low, AgentReasoningEffort.Medium, AgentReasoningEffort.High, AgentReasoningEffort.ExtraHigh];
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<AgentRuntimeModelInfo>> ListRuntimeModelsAsync(CancellationToken cancellationToken = default)
+    {
+        using CancellationTokenSource timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(10));
+
+        try
+        {
+            IInteractiveProcessSession session = processRunner.StartInteractive(
+                "codex",
+                ["app-server"],
+                Path.GetTempPath(),
+                null,
+                timeout.Token);
+
+            IStdioJsonRpcClient rpcClient = jsonRpcClientFactory.Create(
+                session,
+                onNotification: static _ => { },
+                onServerRequest: static _ => Task.CompletedTask);
+
+            await using (rpcClient.ConfigureAwait(false))
+            {
+                rpcClient.StartReading(timeout.Token);
+                _ = await rpcClient.SendRequestAsync(
+                    "initialize",
+                    new { clientInfo = new { name = "Peony", version = "0.1.0" } },
+                    timeout.Token).ConfigureAwait(false);
+                JsonRpcMessage response = await rpcClient.SendRequestAsync(
+                    "model/list",
+                    new { },
+                    timeout.Token).ConfigureAwait(false);
+                return response.Result is JsonElement result ? ParseModelListResult(result) : [];
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception)
+        {
+            return [];
+        }
+    }
+
+    /// <summary>
+    /// 解析 <c>codex app-server</c> 返回的 <c>model/list</c> 结果对象。
+    /// </summary>
+    /// <param name="result">JSON-RPC 响应中的 <c>result</c> 节点。</param>
+    /// <returns>解析后的运行时自有模型列表。</returns>
+    public static IReadOnlyList<AgentRuntimeModelInfo> ParseModelListResult(JsonElement result)
+    {
+        JsonElement listElement = default;
+        if (result.ValueKind == JsonValueKind.Array)
+        {
+            listElement = result;
+        }
+        else if (result.ValueKind == JsonValueKind.Object)
+        {
+            if (result.TryGetProperty("data", out JsonElement dataProp) && dataProp.ValueKind == JsonValueKind.Array)
+            {
+                listElement = dataProp;
+            }
+            else if (result.TryGetProperty("models", out JsonElement modelsProp) && modelsProp.ValueKind == JsonValueKind.Array)
+            {
+                listElement = modelsProp;
+            }
+        }
+
+        if (listElement.ValueKind != JsonValueKind.Array)
+        {
+            return [];
+        }
+
+        List<AgentRuntimeModelInfo> models = [];
+        HashSet<string> seen = new(StringComparer.OrdinalIgnoreCase);
+        foreach (JsonElement item in listElement.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.Object)
+            {
+                continue;
+            }
+
+            string? id = item.TryGetProperty("id", out JsonElement idProp) && idProp.ValueKind == JsonValueKind.String
+                ? idProp.GetString()?.Trim()
+                : item.TryGetProperty("model", out JsonElement modelProp) && modelProp.ValueKind == JsonValueKind.String
+                    ? modelProp.GetString()?.Trim()
+                    : null;
+            if (string.IsNullOrWhiteSpace(id) || !seen.Add(id))
+            {
+                continue;
+            }
+
+            string displayName = item.TryGetProperty("displayName", out JsonElement nameProp) && nameProp.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(nameProp.GetString())
+                ? nameProp.GetString()!.Trim()
+                : id;
+            string? description = item.TryGetProperty("description", out JsonElement descProp) && descProp.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(descProp.GetString())
+                ? descProp.GetString()!.Trim()
+                : null;
+            IReadOnlyList<AgentReasoningEffort>? efforts = ParseSupportedEfforts(item);
+            AgentReasoningEffort? defaultEffort = item.TryGetProperty("defaultReasoningEffort", out JsonElement defProp) && defProp.ValueKind == JsonValueKind.String
+                ? ParseReasoningEffort(defProp.GetString())
+                : null;
+            models.Add(new AgentRuntimeModelInfo(id, displayName, description, efforts, defaultEffort));
+        }
+
+        return models;
+    }
+
+    /// <summary>
+    /// 构造启动 <c>codex app-server</c> 时的命令行参数（含可选的 Peony 模型覆盖项）。
+    /// </summary>
+    /// <param name="request">任务执行请求。</param>
+    /// <returns>命令行参数列表。</returns>
+    public static IReadOnlyList<string> BuildAppServerArguments(AgentRunRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+
+        List<string> args = ["app-server"];
+        if (request.EnvironmentVariables is not null
+            && request.EnvironmentVariables.TryGetValue(BaseUrlEnvVar, out string? baseUrl)
+            && !string.IsNullOrWhiteSpace(baseUrl))
+        {
+            string wireApi = request.EnvironmentVariables.TryGetValue(WireApiEnvVar, out string? configuredWire)
+                && !string.IsNullOrWhiteSpace(configuredWire)
+                ? configuredWire.Trim()
+                : "responses";
+            string? model = !string.IsNullOrWhiteSpace(request.ModelId)
+                ? request.ModelId.Trim()
+                : request.EnvironmentVariables.TryGetValue(ModelEnvVar, out string? envModel)
+                    ? envModel?.Trim()
+                    : null;
+
+            args.Add("-c");
+            args.Add("model_provider=\"peony\"");
+            args.Add("-c");
+            args.Add("model_providers.peony.name=\"Peony\"");
+            args.Add("-c");
+            args.Add($"model_providers.peony.base_url={JsonSerializer.Serialize(baseUrl.Trim())}");
+            args.Add("-c");
+            args.Add($"model_providers.peony.wire_api={JsonSerializer.Serialize(wireApi)}");
+            if (request.EnvironmentVariables.ContainsKey(ApiKeyEnvVar))
+            {
+                args.Add("-c");
+                args.Add($"model_providers.peony.env_key=\"{ApiKeyEnvVar}\"");
+            }
+
+            if (!string.IsNullOrWhiteSpace(model))
+            {
+                args.Add("-c");
+                args.Add($"model={JsonSerializer.Serialize(model)}");
+            }
+        }
+
+        return args;
+    }
 
     /// <inheritdoc />
     public Task<AgentAvailability> CheckAvailabilityAsync(CancellationToken cancellationToken = default)
@@ -61,7 +229,7 @@ public sealed class CodexAgentAdapter(
         {
             IInteractiveProcessSession session = processRunner.StartInteractive(
                 "codex",
-                ["app-server"],
+                BuildAppServerArguments(request),
                 request.FolderPath,
                 request.EnvironmentVariables,
                 cancellationToken);
@@ -143,16 +311,26 @@ public sealed class CodexAgentAdapter(
                     new { clientInfo = new { name = "Peony", version = "0.1.0" } },
                     cancellationToken).ConfigureAwait(false);
 
+                string? selectedModel = !string.IsNullOrWhiteSpace(request.ModelId) ? request.ModelId.Trim() : null;
                 string? threadId = request.ExternalSessionId;
+                object threadStartParams = selectedModel is null
+                    ? new
+                    {
+                        cwd = request.FolderPath,
+                        approvalPolicy = request.ExecutionMode == AgentExecutionMode.AutoHandle ? "never" : "on-request",
+                        sandbox = request.ExecutionMode == AgentExecutionMode.PlanOnly ? "read-only" : "workspace-write",
+                    }
+                    : new
+                    {
+                        cwd = request.FolderPath,
+                        model = selectedModel,
+                        approvalPolicy = request.ExecutionMode == AgentExecutionMode.AutoHandle ? "never" : "on-request",
+                        sandbox = request.ExecutionMode == AgentExecutionMode.PlanOnly ? "read-only" : "workspace-write",
+                    };
                 JsonRpcMessage threadResponse = string.IsNullOrWhiteSpace(threadId)
                     ? await rpcClient.SendRequestAsync(
                         "thread/start",
-                        new
-                        {
-                            cwd = request.FolderPath,
-                            approvalPolicy = request.ExecutionMode == AgentExecutionMode.AutoHandle ? "never" : "on-request",
-                            sandbox = request.ExecutionMode == AgentExecutionMode.PlanOnly ? "read-only" : "workspace-write",
-                        },
+                        threadStartParams,
                         cancellationToken).ConfigureAwait(false)
                     : await rpcClient.SendRequestAsync(
                         "thread/resume",
@@ -178,18 +356,20 @@ public sealed class CodexAgentAdapter(
                 }
 
                 string? codexEffort = MapReasoningEffort(request.ReasoningEffort);
-                object turnStartParams = codexEffort is null
-                    ? new
-                    {
-                        threadId,
-                        input = new object[] { new { type = "text", text = request.Prompt } },
-                    }
-                    : new
-                    {
-                        threadId,
-                        effort = codexEffort,
-                        input = new object[] { new { type = "text", text = request.Prompt } },
-                    };
+                Dictionary<string, object> turnStartParams = new(StringComparer.Ordinal)
+                {
+                    ["threadId"] = threadId,
+                    ["input"] = new object[] { new { type = "text", text = request.Prompt } },
+                };
+                if (selectedModel is not null)
+                {
+                    turnStartParams["model"] = selectedModel;
+                }
+
+                if (codexEffort is not null)
+                {
+                    turnStartParams["effort"] = codexEffort;
+                }
 
                 JsonRpcMessage turnStartResponse = await rpcClient.SendRequestAsync(
                     "turn/start",
@@ -237,6 +417,41 @@ public sealed class CodexAgentAdapter(
             writer.TryComplete();
         }
     }
+
+    private static List<AgentReasoningEffort>? ParseSupportedEfforts(JsonElement item)
+    {
+        if (!item.TryGetProperty("supportedReasoningEfforts", out JsonElement prop) || prop.ValueKind != JsonValueKind.Array)
+        {
+            return null;
+        }
+
+        List<AgentReasoningEffort> efforts = [];
+        foreach (JsonElement entry in prop.EnumerateArray())
+        {
+            string? raw = entry.ValueKind == JsonValueKind.String
+                ? entry.GetString()
+                : entry.ValueKind == JsonValueKind.Object && entry.TryGetProperty("reasoningEffort", out JsonElement effortProp) && effortProp.ValueKind == JsonValueKind.String
+                    ? effortProp.GetString()
+                    : null;
+            if (ParseReasoningEffort(raw) is AgentReasoningEffort parsed && !efforts.Contains(parsed))
+            {
+                efforts.Add(parsed);
+            }
+        }
+
+        return efforts;
+    }
+
+    private static AgentReasoningEffort? ParseReasoningEffort(string? value) =>
+        value?.Trim().ToLowerInvariant() switch
+        {
+            "none" or "off" => AgentReasoningEffort.None,
+            "minimal" or "low" => AgentReasoningEffort.Low,
+            "medium" => AgentReasoningEffort.Medium,
+            "high" => AgentReasoningEffort.High,
+            "xhigh" or "max" => AgentReasoningEffort.ExtraHigh,
+            _ => null,
+        };
 
     private static string? MapReasoningEffort(AgentReasoningEffort? effort) =>
         effort switch

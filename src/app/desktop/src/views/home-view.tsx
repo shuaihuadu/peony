@@ -10,6 +10,7 @@ import { viewCopy } from "../shared/i18n/view-copy";
 import {
     hostClient,
     HostRequestError,
+    type AgentModelSelectionPolicy,
     type ApprovalAction,
     type ExecutionMode,
     type ReasoningEffort,
@@ -31,6 +32,52 @@ const normalizeMode = (raw: ExecutionMode | number): ExecutionMode => {
     if (raw === 0 || raw === "PlanOnly") return "PlanOnly";
     if (raw === 2 || raw === "AutoHandle") return "AutoHandle";
     return "AskBeforeEdit";
+};
+
+const normalizeModelPolicy = (
+    raw: AgentModelSelectionPolicy | number | undefined,
+    agentId: string,
+): AgentModelSelectionPolicy => {
+    if (raw === 2 || raw === "RuntimeOnly") return "RuntimeOnly";
+    if (raw === 1 || raw === "RuntimeOrPeony") return "RuntimeOrPeony";
+    if (raw === 0 || raw === "PeonyOnly") return "PeonyOnly";
+    if (agentId === "antigravity") return "RuntimeOnly";
+    if (
+        agentId === "codex" ||
+        agentId === "claude-code" ||
+        agentId === "github-copilot"
+    ) {
+        return "RuntimeOrPeony";
+    }
+    return "PeonyOnly";
+};
+
+type DraftModelSelection =
+    | { kind: "runtime"; modelId: string | null }
+    | { kind: "peony"; providerId: string }
+    | null;
+
+const REASONING_GRADIENT_STOPS: ReadonlyArray<readonly [number, readonly [number, number, number]]> = [
+    [0, [56, 189, 248]],
+    [0.38, [99, 102, 241]],
+    [0.72, [192, 38, 211]],
+    [1, [249, 115, 22]],
+];
+
+const reasoningColorAt = (progress: number): string => {
+    const clamped = Math.max(0, Math.min(1, progress));
+    for (let i = 0; i < REASONING_GRADIENT_STOPS.length - 1; i++) {
+        const [p0, c0] = REASONING_GRADIENT_STOPS[i];
+        const [p1, c1] = REASONING_GRADIENT_STOPS[i + 1];
+        if (clamped <= p1) {
+            const ratio = p1 === p0 ? 0 : (clamped - p0) / (p1 - p0);
+            const r = Math.round(c0[0] + (c1[0] - c0[0]) * ratio);
+            const g = Math.round(c0[1] + (c1[1] - c0[1]) * ratio);
+            const b = Math.round(c0[2] + (c1[2] - c0[2]) * ratio);
+            return `rgb(${r}, ${g}, ${b})`;
+        }
+    }
+    return "rgb(249, 115, 22)";
 };
 
 export function HomeView() {
@@ -57,14 +104,15 @@ export function HomeView() {
     const [savingWorkspace, setSavingWorkspace] = useState(false);
     const [sending, setSending] = useState(false);
     const [draftAgentId, setDraftAgentId] = useState<string>("peony-agent");
-    const [draftModelProviderId, setDraftModelProviderId] = useState<string | null>(null);
+    const [draftModelSelection, setDraftModelSelection] = useState<DraftModelSelection>(null);
     const [draftReasoningEffort, setDraftReasoningEffort] = useState<ReasoningEffort | null>(null);
+    const [draggingReasoningValue, setDraggingReasoningValue] = useState<number | null>(null);
     const [draftMode, setDraftMode] = useState<ExecutionMode>("AskBeforeEdit");
     const [prompt, setPrompt] = useState("");
     const [attachedFiles, setAttachedFiles] = useState<string[]>([]);
     const [previewSelection, setPreviewSelection] = useState<{ taskId: string; artifactId: string } | null>(null);
     const [openPopover, setOpenPopover] = useState<
-        "folder" | "agent" | "model" | "mode" | null
+        "folder" | "agent" | "model" | "reasoning" | "mode" | null
     >(null);
     const [eventsByTask, setEventsByTask] = useState<
         Record<string, StreamedTaskEvent[]>
@@ -213,17 +261,26 @@ export function HomeView() {
         activeAgentId === "peony" ? "peony-agent" : activeAgentId;
     const activeAgent =
         allAgents.find((a) => a.id === normalizedActiveAgentId) ?? allAgents[0];
+    const agentModelsQuery = useQuery({
+        queryKey: ["agent-models", normalizedActiveAgentId],
+        queryFn: () => hostClient.getAgentModels(normalizedActiveAgentId),
+        staleTime: 2 * 60 * 1000,
+        retry: false,
+    });
+    const modelSelectionPolicy = normalizeModelPolicy(
+        agentModelsQuery.data?.policy,
+        normalizedActiveAgentId,
+    );
+    const runtimeModels = useMemo(
+        () => agentModelsQuery.data?.runtimeModels ?? [],
+        [agentModelsQuery.data?.runtimeModels],
+    );
     const enabledModelProviders = useMemo(
         () => (modelProvidersQuery.data ?? []).filter((provider) => provider.enabled),
         [modelProvidersQuery.data],
     );
-    const selectedModelProvider =
-        enabledModelProviders.find((provider) => provider.id === draftModelProviderId) ??
-        null;
-    const supportsCustomModelSelection =
-        (activeAgent?.supportsFolderlessChat ?? normalizedActiveAgentId === "peony-agent") ||
-        normalizedActiveAgentId === "claude-code" ||
-        normalizedActiveAgentId === "pi-agent";
+    const allowsPeonyModels = modelSelectionPolicy !== "RuntimeOnly";
+    const allowsRuntimeModels = modelSelectionPolicy !== "PeonyOnly";
     const agentDefaultModelProvider =
         (activeAgent?.defaultModelProviderId
             ? enabledModelProviders.find(
@@ -233,65 +290,143 @@ export function HomeView() {
             : null) ??
         enabledModelProviders[0] ??
         null;
-    const effectiveModelProvider =
-        selectedModelProvider ?? agentDefaultModelProvider;
+    const effectiveModelChoice = useMemo<
+        | { kind: "runtime"; modelId: string | null; label: string; efforts?: ReasoningEffort[] | null }
+        | { kind: "peony"; provider: (typeof enabledModelProviders)[number] }
+        | null
+    >(() => {
+        if (draftModelSelection?.kind === "peony" && allowsPeonyModels) {
+            const matched = enabledModelProviders.find(
+                (provider) => provider.id === draftModelSelection.providerId,
+            );
+            if (matched) return { kind: "peony", provider: matched };
+        }
+        if (draftModelSelection?.kind === "runtime" && allowsRuntimeModels) {
+            if (draftModelSelection.modelId === null) {
+                return {
+                    kind: "runtime",
+                    modelId: null,
+                    label: t.home.runtimeDefaultModel,
+                };
+            }
+            const matched = runtimeModels.find(
+                (model) => model.id === draftModelSelection.modelId,
+            );
+            if (matched) {
+                return {
+                    kind: "runtime",
+                    modelId: matched.id,
+                    label: matched.displayName || matched.id,
+                    efforts: matched.supportedReasoningEfforts,
+                };
+            }
+        }
+        if (modelSelectionPolicy === "PeonyOnly") {
+            return agentDefaultModelProvider
+                ? { kind: "peony", provider: agentDefaultModelProvider }
+                : null;
+        }
+        if (runtimeModels.length > 0) {
+            const first = runtimeModels[0];
+            return {
+                kind: "runtime",
+                modelId: first.id,
+                label: first.displayName || first.id,
+                efforts: first.supportedReasoningEfforts,
+            };
+        }
+        return {
+            kind: "runtime",
+            modelId: null,
+            label: t.home.runtimeDefaultModel,
+        };
+    }, [
+        agentDefaultModelProvider,
+        allowsPeonyModels,
+        allowsRuntimeModels,
+        draftModelSelection,
+        enabledModelProviders,
+        modelSelectionPolicy,
+        runtimeModels,
+        t.home.runtimeDefaultModel,
+    ]);
+    const showModelSelector =
+        (allowsRuntimeModels && (runtimeModels.length > 0 || modelSelectionPolicy === "RuntimeOrPeony")) ||
+        (allowsPeonyModels && enabledModelProviders.length > 0);
+    const activeModelButtonLabel =
+        effectiveModelChoice?.kind === "peony"
+            ? effectiveModelChoice.provider.defaultModel
+            : effectiveModelChoice?.label ?? t.home.defaultModel;
     const reasoningOptions = useMemo<
         ReadonlyArray<{ value: ReasoningEffort; label: string }>
     >(() => {
-        if (normalizedActiveAgentId === "antigravity") {
+        const labelForEffort = (
+            effort: ReasoningEffort,
+            useMaxLabel: boolean,
+        ): string => {
+            switch (effort) {
+                case "None":
+                    return t.home.reasoningNone;
+                case "Low":
+                    return t.home.reasoningLow;
+                case "Medium":
+                    return t.home.reasoningMedium;
+                case "High":
+                    return t.home.reasoningHigh;
+                case "ExtraHigh":
+                    return useMaxLabel
+                        ? t.home.reasoningMax
+                        : t.home.reasoningExtraHigh;
+            }
+        };
+
+        const activeProvider =
+            effectiveModelChoice?.kind === "peony"
+                ? effectiveModelChoice.provider
+                : null;
+        const modelName = (
+            effectiveModelChoice?.kind === "peony"
+                ? effectiveModelChoice.provider.defaultModel
+                : effectiveModelChoice?.modelId ?? ""
+        ).toLowerCase();
+        const isClaudeModel =
+            normalizedActiveAgentId === "claude-code" ||
+            activeProvider?.apiFormat === "AnthropicMessages" ||
+            activeProvider?.endpointType === "Anthropic" ||
+            modelName.includes("claude");
+
+        let resolvedEfforts: ReadonlyArray<ReasoningEffort> | null | undefined;
+        if (
+            effectiveModelChoice?.kind === "runtime" &&
+            effectiveModelChoice.efforts !== undefined &&
+            effectiveModelChoice.efforts !== null
+        ) {
+            // 运行时明确声明了支持列表（含 [] 表示不支持推理，直接隐藏滑块）
+            resolvedEfforts = effectiveModelChoice.efforts;
+        } else if (
+            effectiveModelChoice?.kind === "peony" &&
+            effectiveModelChoice.provider.supportedReasoningEfforts !== undefined
+        ) {
+            // Peony AI 模型由后端按协议与模型能力推导（含 [] 表示不支持推理）
+            resolvedEfforts =
+                effectiveModelChoice.provider.supportedReasoningEfforts;
+        } else {
+            // 兜底：使用后端随策略下发的运行时默认档位
+            resolvedEfforts = agentModelsQuery.data?.defaultReasoningEfforts;
+        }
+
+        if (!resolvedEfforts || resolvedEfforts.length === 0) {
             return [];
         }
 
-        const modelName = (effectiveModelProvider?.defaultModel ?? "").toLowerCase();
-        const isClaudeModel =
-            normalizedActiveAgentId === "claude-code" ||
-            (supportsCustomModelSelection &&
-                (effectiveModelProvider?.apiFormat === "AnthropicMessages" ||
-                    effectiveModelProvider?.endpointType === "Anthropic" ||
-                    modelName.includes("claude")));
-        if (isClaudeModel) {
-            return [
-                { value: "Low", label: t.home.reasoningLow },
-                { value: "Medium", label: t.home.reasoningMedium },
-                { value: "High", label: t.home.reasoningHigh },
-                { value: "ExtraHigh", label: t.home.reasoningMax },
-            ];
-        }
-
-        if (normalizedActiveAgentId === "github-copilot") {
-            return [
-                { value: "Low", label: t.home.reasoningLow },
-                { value: "Medium", label: t.home.reasoningMedium },
-                { value: "High", label: t.home.reasoningHigh },
-                { value: "ExtraHigh", label: t.home.reasoningExtraHigh },
-            ];
-        }
-
-        const isGeminiModel =
-            supportsCustomModelSelection &&
-            (effectiveModelProvider?.apiFormat === "GeminiGenerateContent" ||
-                effectiveModelProvider?.endpointType === "Google" ||
-                modelName.includes("gemini"));
-        if (isGeminiModel) {
-            return [
-                { value: "None", label: t.home.reasoningNone },
-                { value: "Low", label: t.home.reasoningLow },
-                { value: "Medium", label: t.home.reasoningMedium },
-                { value: "High", label: t.home.reasoningHigh },
-            ];
-        }
-
-        return [
-            { value: "None", label: t.home.reasoningNone },
-            { value: "Low", label: t.home.reasoningLow },
-            { value: "Medium", label: t.home.reasoningMedium },
-            { value: "High", label: t.home.reasoningHigh },
-            { value: "ExtraHigh", label: t.home.reasoningExtraHigh },
-        ];
+        return resolvedEfforts.map((effort) => ({
+            value: effort,
+            label: labelForEffort(effort, isClaudeModel),
+        }));
     }, [
-        effectiveModelProvider,
+        agentModelsQuery.data?.defaultReasoningEfforts,
+        effectiveModelChoice,
         normalizedActiveAgentId,
-        supportsCustomModelSelection,
         t.home.reasoningExtraHigh,
         t.home.reasoningHigh,
         t.home.reasoningLow,
@@ -527,12 +662,16 @@ export function HomeView() {
         }
 
         setSending(true);
-        const chosenProviderId = supportsCustomModelSelection
-            ? selectedModelProvider?.id
-            : undefined;
-        const chosenModelId = supportsCustomModelSelection
-            ? selectedModelProvider?.defaultModel
-            : undefined;
+        const chosenProviderId =
+            effectiveModelChoice?.kind === "peony"
+                ? effectiveModelChoice.provider.id
+                : undefined;
+        const chosenModelId =
+            effectiveModelChoice?.kind === "peony"
+                ? effectiveModelChoice.provider.defaultModel
+                : effectiveModelChoice?.kind === "runtime"
+                  ? effectiveModelChoice.modelId ?? undefined
+                  : undefined;
         const chosenReasoningEffort = effectiveReasoningEffort ?? undefined;
         const filesToSend = attachedFiles.length > 0 ? attachedFiles : undefined;
         try {
@@ -1253,7 +1392,7 @@ export function HomeView() {
                                                             agent.id !==
                                                             normalizedActiveAgentId
                                                         ) {
-                                                            setDraftModelProviderId(
+                                                            setDraftModelSelection(
                                                                 null,
                                                             );
                                                         }
@@ -1300,39 +1439,76 @@ export function HomeView() {
                                     )}
                                 </div>
 
-                                {supportsCustomModelSelection &&
-                                    enabledModelProviders.length > 0 && (
-                                        <div
-                                            className="popover-anchor"
-                                            onClick={(e) => e.stopPropagation()}
+                                {showModelSelector && (
+                                    <div
+                                        className="popover-anchor"
+                                        onClick={(e) => e.stopPropagation()}
+                                    >
+                                        <button
+                                            className="pill-btn"
+                                            type="button"
+                                            onClick={() =>
+                                                setOpenPopover(
+                                                    openPopover === "model"
+                                                        ? null
+                                                        : "model",
+                                                )
+                                            }
                                         >
-                                            <button
-                                                className="pill-btn"
-                                                type="button"
-                                                onClick={() =>
-                                                    setOpenPopover(
-                                                        openPopover === "model"
-                                                            ? null
-                                                            : "model",
-                                                    )
-                                                }
-                                            >
-                                                <span>
-                                                    {effectiveModelProvider?.defaultModel ??
-                                                        ""}
-                                                </span>
-                                            </button>
-                                            {openPopover === "model" && (
-                                                <div className="popover">
-                                                    {enabledModelProviders.map(
-                                                        (provider) => (
+                                            <span>{activeModelButtonLabel}</span>
+                                        </button>
+                                        {openPopover === "model" && (
+                                            <div className="popover">
+                                                {allowsRuntimeModels && (
+                                                    <>
+                                                        <div className="popover-group-label">
+                                                            {t.home.runtimeModelsGroup}
+                                                        </div>
+                                                        {runtimeModels.length > 0 ? (
+                                                            runtimeModels.map(
+                                                                (model) => (
+                                                                    <button
+                                                                        key={`runtime:${model.id}`}
+                                                                        className={`popover-item ${effectiveModelChoice?.kind === "runtime" && effectiveModelChoice.modelId === model.id ? "selected" : ""}`}
+                                                                        type="button"
+                                                                        onClick={() => {
+                                                                            setDraftModelSelection(
+                                                                                {
+                                                                                    kind: "runtime",
+                                                                                    modelId:
+                                                                                        model.id,
+                                                                                },
+                                                                            );
+                                                                            setOpenPopover(
+                                                                                null,
+                                                                            );
+                                                                        }}
+                                                                    >
+                                                                        <span className="popover-item-title">
+                                                                            {model.displayName ||
+                                                                                model.id}
+                                                                        </span>
+                                                                        {model.description && (
+                                                                            <span className="popover-item-desc">
+                                                                                {
+                                                                                    model.description
+                                                                                }
+                                                                            </span>
+                                                                        )}
+                                                                    </button>
+                                                                ),
+                                                            )
+                                                        ) : (
                                                             <button
-                                                                key={provider.id}
-                                                                className={`popover-item ${provider.id === effectiveModelProvider?.id ? "selected" : ""}`}
+                                                                className={`popover-item ${effectiveModelChoice?.kind === "runtime" && effectiveModelChoice.modelId === null ? "selected" : ""}`}
                                                                 type="button"
                                                                 onClick={() => {
-                                                                    setDraftModelProviderId(
-                                                                        provider.id,
+                                                                    setDraftModelSelection(
+                                                                        {
+                                                                            kind: "runtime",
+                                                                            modelId:
+                                                                                null,
+                                                                        },
                                                                     );
                                                                     setOpenPopover(
                                                                         null,
@@ -1341,39 +1517,102 @@ export function HomeView() {
                                                             >
                                                                 <span className="popover-item-title">
                                                                     {
-                                                                        provider.defaultModel
-                                                                    }
-                                                                </span>
-                                                                <span className="popover-item-desc">
-                                                                    {
-                                                                        provider.name
+                                                                        t.home
+                                                                            .runtimeDefaultModel
                                                                     }
                                                                 </span>
                                                             </button>
-                                                        ),
+                                                        )}
+                                                    </>
+                                                )}
+
+                                                {allowsRuntimeModels &&
+                                                    allowsPeonyModels &&
+                                                    enabledModelProviders.length >
+                                                        0 && (
+                                                        <div className="popover-divider" />
                                                     )}
-                                                    <div className="popover-divider" />
-                                                    <button
-                                                        className="popover-item"
-                                                        type="button"
-                                                        onClick={() => {
-                                                            setOpenPopover(null);
-                                                            setActiveView(
-                                                                "settings",
-                                                            );
-                                                            setSettingsSection(
-                                                                "models",
-                                                            );
-                                                        }}
-                                                    >
-                                                        <span className="popover-item-title">
-                                                            {t.home.manageModels}
-                                                        </span>
-                                                    </button>
-                                                </div>
-                                            )}
-                                        </div>
-                                    )}
+
+                                                {allowsPeonyModels &&
+                                                    enabledModelProviders.length >
+                                                        0 && (
+                                                        <>
+                                                            {allowsRuntimeModels && (
+                                                                <div className="popover-group-label">
+                                                                    {
+                                                                        t.home
+                                                                            .peonyModelsGroup
+                                                                    }
+                                                                </div>
+                                                            )}
+                                                            {enabledModelProviders.map(
+                                                                (provider) => (
+                                                                    <button
+                                                                        key={
+                                                                            provider.id
+                                                                        }
+                                                                        className={`popover-item ${effectiveModelChoice?.kind === "peony" && effectiveModelChoice.provider.id === provider.id ? "selected" : ""}`}
+                                                                        type="button"
+                                                                        onClick={() => {
+                                                                            setDraftModelSelection(
+                                                                                {
+                                                                                    kind: "peony",
+                                                                                    providerId:
+                                                                                        provider.id,
+                                                                                },
+                                                                            );
+                                                                            setOpenPopover(
+                                                                                null,
+                                                                            );
+                                                                        }}
+                                                                    >
+                                                                        <span className="popover-item-title">
+                                                                            {
+                                                                                provider.defaultModel
+                                                                            }
+                                                                        </span>
+                                                                        <span className="popover-item-desc">
+                                                                            {
+                                                                                provider.name
+                                                                            }
+                                                                        </span>
+                                                                    </button>
+                                                                ),
+                                                            )}
+                                                        </>
+                                                    )}
+
+                                                {allowsPeonyModels && (
+                                                    <>
+                                                        <div className="popover-divider" />
+                                                        <button
+                                                            className="popover-item"
+                                                            type="button"
+                                                            onClick={() => {
+                                                                setOpenPopover(
+                                                                    null,
+                                                                );
+                                                                setActiveView(
+                                                                    "settings",
+                                                                );
+                                                                setSettingsSection(
+                                                                    "models",
+                                                                );
+                                                            }}
+                                                        >
+                                                            <span className="popover-item-title">
+                                                                {
+                                                                    t.home
+                                                                        .manageModels
+                                                                }
+                                                            </span>
+                                                        </button>
+                                                    </>
+                                                )}
+                                            </div>
+                                        )}
+                                    </div>
+                                )}
 
                                 <div
                                     className="popover-anchor"
@@ -1433,43 +1672,279 @@ export function HomeView() {
                             </div>
 
                             <div className="composer-submit">
-                                {reasoningStops.length > 0 && (
-                                    <label
-                                        className="reasoning-slider-group"
-                                        title={`${t.home.reasoningLabel}: ${activeReasoningLabel}`}
-                                    >
-                                        <span className="reasoning-slider-caption">
-                                            {t.home.reasoningLabel}
-                                        </span>
-                                        <input
-                                            className={`reasoning-slider ${effectiveReasoningEffort ? "is-active" : ""}`}
-                                            type="range"
-                                            min={0}
-                                            max={reasoningStops.length - 1}
-                                            step={1}
-                                            value={activeReasoningIndex}
-                                            aria-label={t.home.reasoningLabel}
-                                            aria-valuetext={activeReasoningLabel}
-                                            style={
-                                                {
-                                                    "--slider-progress": `${reasoningStops.length > 1 ? (activeReasoningIndex / (reasoningStops.length - 1)) * 100 : 0}%`,
-                                                } as CSSProperties
-                                            }
-                                            onChange={(e) => {
-                                                const nextIndex = Number(
-                                                    e.target.value,
-                                                );
-                                                setDraftReasoningEffort(
-                                                    reasoningStops[nextIndex]
-                                                        ?.value ?? null,
-                                                );
-                                            }}
-                                        />
-                                        <span className="reasoning-slider-value">
-                                            {activeReasoningLabel}
-                                        </span>
-                                    </label>
-                                )}
+                                {reasoningStops.length > 0 && (() => {
+                                    const maxIndex = Math.max(
+                                        1,
+                                        reasoningStops.length - 1,
+                                    );
+                                    const isDragging =
+                                        draggingReasoningValue !== null;
+                                    const sliderValue =
+                                        draggingReasoningValue ??
+                                        activeReasoningIndex;
+                                    const progress = Math.max(
+                                        0,
+                                        Math.min(1, sliderValue / maxIndex),
+                                    );
+                                    const activeColor =
+                                        reasoningColorAt(progress);
+                                    const isColored =
+                                        effectiveReasoningEffort !== null ||
+                                        (isDragging && progress > 0.02);
+                                    const activeHint =
+                                        t.home.reasoningHints[
+                                            effectiveReasoningEffort ?? "default"
+                                        ];
+                                    return (
+                                        <div
+                                            className="popover-anchor"
+                                            onClick={(e) => e.stopPropagation()}
+                                        >
+                                            <button
+                                                className={`pill-btn reasoning-trigger-btn ${effectiveReasoningEffort ? "is-active" : ""}`}
+                                                type="button"
+                                                aria-expanded={
+                                                    openPopover === "reasoning"
+                                                }
+                                                title={`${t.home.reasoningTitle}: ${activeReasoningLabel}`}
+                                                style={
+                                                    effectiveReasoningEffort
+                                                        ? ({
+                                                              "--reasoning-color":
+                                                                  activeColor,
+                                                          } as CSSProperties)
+                                                        : undefined
+                                                }
+                                                onClick={() => {
+                                                    setDraggingReasoningValue(
+                                                        null,
+                                                    );
+                                                    setOpenPopover(
+                                                        openPopover ===
+                                                            "reasoning"
+                                                            ? null
+                                                            : "reasoning",
+                                                    );
+                                                }}
+                                            >
+                                                <span>
+                                                    {`${t.home.reasoningLabel} · ${activeReasoningLabel}`}
+                                                </span>
+                                            </button>
+                                            {openPopover === "reasoning" && (
+                                                <div
+                                                    className={`popover popover-right reasoning-popover ${isColored ? "is-active" : ""} ${isDragging ? "is-dragging" : ""}`}
+                                                    style={
+                                                        {
+                                                            "--reasoning-level":
+                                                                String(progress),
+                                                            "--reasoning-color":
+                                                                activeColor,
+                                                        } as CSSProperties
+                                                    }
+                                                >
+                                                    <div className="reasoning-popover-head">
+                                                        <span className="reasoning-popover-title">
+                                                            {
+                                                                t.home
+                                                                    .reasoningTitle
+                                                            }
+                                                        </span>
+                                                        <div className="reasoning-popover-meta">
+                                                            <span
+                                                                className="reasoning-wave"
+                                                                aria-hidden="true"
+                                                            >
+                                                                <i />
+                                                                <i />
+                                                                <i />
+                                                                <i />
+                                                                <i />
+                                                            </span>
+                                                            <span
+                                                                key={
+                                                                    activeReasoningLabel
+                                                                }
+                                                                className="reasoning-level-badge"
+                                                            >
+                                                                {
+                                                                    activeReasoningLabel
+                                                                }
+                                                            </span>
+                                                        </div>
+                                                    </div>
+
+                                                    <div className="reasoning-slider-wrap">
+                                                        <div
+                                                            className="reasoning-slider-glow"
+                                                            aria-hidden="true"
+                                                        />
+                                                        <div
+                                                            className="reasoning-track-bg"
+                                                            aria-hidden="true"
+                                                        >
+                                                            <div className="reasoning-track-fill" />
+                                                            <div className="reasoning-track-thumb" />
+                                                        </div>
+                                                        <input
+                                                            className="reasoning-slider-input"
+                                                            type="range"
+                                                            min={0}
+                                                            max={
+                                                                reasoningStops.length -
+                                                                1
+                                                            }
+                                                            step="any"
+                                                            value={sliderValue}
+                                                            aria-label={
+                                                                t.home
+                                                                    .reasoningTitle
+                                                            }
+                                                            aria-valuetext={
+                                                                activeReasoningLabel
+                                                            }
+                                                            onChange={(e) => {
+                                                                const raw =
+                                                                    Number(
+                                                                        e.target
+                                                                            .value,
+                                                                    );
+                                                                setDraggingReasoningValue(
+                                                                    raw,
+                                                                );
+                                                                const snapped =
+                                                                    Math.round(
+                                                                        raw,
+                                                                    );
+                                                                setDraftReasoningEffort(
+                                                                    reasoningStops[
+                                                                        snapped
+                                                                    ]?.value ??
+                                                                        null,
+                                                                );
+                                                            }}
+                                                            onPointerUp={() =>
+                                                                setDraggingReasoningValue(
+                                                                    null,
+                                                                )
+                                                            }
+                                                            onPointerCancel={() =>
+                                                                setDraggingReasoningValue(
+                                                                    null,
+                                                                )
+                                                            }
+                                                            onBlur={() =>
+                                                                setDraggingReasoningValue(
+                                                                    null,
+                                                                )
+                                                            }
+                                                            onKeyDown={(e) => {
+                                                                let nextIndex:
+                                                                    | number
+                                                                    | null =
+                                                                    null;
+                                                                if (
+                                                                    e.key ===
+                                                                        "ArrowRight" ||
+                                                                    e.key ===
+                                                                        "ArrowUp"
+                                                                ) {
+                                                                    nextIndex =
+                                                                        Math.min(
+                                                                            reasoningStops.length -
+                                                                                1,
+                                                                            activeReasoningIndex +
+                                                                                1,
+                                                                        );
+                                                                } else if (
+                                                                    e.key ===
+                                                                        "ArrowLeft" ||
+                                                                    e.key ===
+                                                                        "ArrowDown"
+                                                                ) {
+                                                                    nextIndex =
+                                                                        Math.max(
+                                                                            0,
+                                                                            activeReasoningIndex -
+                                                                                1,
+                                                                        );
+                                                                } else if (
+                                                                    e.key ===
+                                                                    "Home"
+                                                                ) {
+                                                                    nextIndex = 0;
+                                                                } else if (
+                                                                    e.key ===
+                                                                    "End"
+                                                                ) {
+                                                                    nextIndex =
+                                                                        reasoningStops.length -
+                                                                        1;
+                                                                }
+                                                                if (
+                                                                    nextIndex !==
+                                                                    null
+                                                                ) {
+                                                                    e.preventDefault();
+                                                                    setDraggingReasoningValue(
+                                                                        null,
+                                                                    );
+                                                                    setDraftReasoningEffort(
+                                                                        reasoningStops[
+                                                                            nextIndex
+                                                                        ]
+                                                                            ?.value ??
+                                                                            null,
+                                                                    );
+                                                                }
+                                                            }}
+                                                        />
+                                                    </div>
+
+                                                    <div className="reasoning-stops">
+                                                        {reasoningStops.map(
+                                                            (stop, idx) => (
+                                                                <button
+                                                                    key={
+                                                                        stop.value ??
+                                                                        "default"
+                                                                    }
+                                                                    type="button"
+                                                                    className={`reasoning-stop-btn ${idx === activeReasoningIndex ? "selected" : ""} ${idx <= activeReasoningIndex && isColored ? "reached" : ""}`}
+                                                                    onClick={() => {
+                                                                        setDraggingReasoningValue(
+                                                                            null,
+                                                                        );
+                                                                        setDraftReasoningEffort(
+                                                                            stop.value,
+                                                                        );
+                                                                    }}
+                                                                >
+                                                                    <span
+                                                                        className="reasoning-stop-dot"
+                                                                        aria-hidden="true"
+                                                                    />
+                                                                    <span>
+                                                                        {
+                                                                            stop.label
+                                                                        }
+                                                                    </span>
+                                                                </button>
+                                                            ),
+                                                        )}
+                                                    </div>
+
+                                                    <p
+                                                        key={activeHint}
+                                                        className="reasoning-hint"
+                                                    >
+                                                        {activeHint}
+                                                    </p>
+                                                </div>
+                                            )}
+                                        </div>
+                                    );
+                                })()}
                                 {activeTask && isExecuting ? (
                                     <button className="send-btn" type="button" title={t.common.stop}
                                         aria-label={t.common.stop} disabled={stopping}

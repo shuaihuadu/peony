@@ -732,7 +732,7 @@ public sealed class PeonyMafAndModelsTests
     }
 
     [TestMethod]
-    public async Task ExternalAgentEnvironmentResolver_FallsBackToFirstEnabledProviderForClaudeCodeAsync()
+    public async Task ExternalAgentEnvironmentResolver_RespectsPeonyOnlyVsRuntimeOrPeonyPoliciesAsync()
     {
         // Arrange
         ModelProviderConfig azureFoundry = new(
@@ -751,16 +751,27 @@ public sealed class PeonyMafAndModelsTests
         InMemoryModelSecretStore secrets = new();
         HostRuntimeEndpoint endpoint = new("http://127.0.0.1:19900", "host-token-xyz");
         ExternalAgentEnvironmentResolver resolver = new(repository, secrets, endpoint);
-        AgentRunRequest request = new(Guid.CreateVersion7(), "/tmp", "hi", AgentExecutionMode.PlanOnly);
+        AgentRunRequest implicitRequest = new(Guid.CreateVersion7(), "/tmp", "hi", AgentExecutionMode.PlanOnly);
+        AgentRunRequest explicitRequest = implicitRequest with { ModelProviderId = "provider-azure-1", ModelId = "gpt-6.1-sol" };
 
         // Act
-        IReadOnlyDictionary<string, string>? env = await resolver.ResolveAsync("claude-code", request).ConfigureAwait(false);
+        IReadOnlyDictionary<string, string>? claudeNativeEnv = await resolver.ResolveAsync("claude-code", implicitRequest).ConfigureAwait(false);
+        IReadOnlyDictionary<string, string>? claudePeonyEnv = await resolver.ResolveAsync("claude-code", explicitRequest).ConfigureAwait(false);
+        IReadOnlyDictionary<string, string>? copilotNativeEnv = await resolver.ResolveAsync("github-copilot", implicitRequest).ConfigureAwait(false);
+        IReadOnlyDictionary<string, string>? copilotPeonyEnv = await resolver.ResolveAsync("github-copilot", explicitRequest).ConfigureAwait(false);
+        IReadOnlyDictionary<string, string>? piFallbackEnv = await resolver.ResolveAsync("pi-agent", implicitRequest).ConfigureAwait(false);
 
         // Assert
-        Assert.IsNotNull(env);
-        Assert.AreEqual("http://127.0.0.1:19900/compat/anthropic/provider-azure-1", env["ANTHROPIC_BASE_URL"]);
-        Assert.AreEqual("host-token-xyz", env["ANTHROPIC_API_KEY"]);
-        Assert.AreEqual("gpt-6.1-sol", env["ANTHROPIC_MODEL"]);
+        Assert.IsNull(claudeNativeEnv);
+        Assert.IsNotNull(claudePeonyEnv);
+        Assert.AreEqual("http://127.0.0.1:19900/compat/anthropic/provider-azure-1", claudePeonyEnv["ANTHROPIC_BASE_URL"]);
+        Assert.AreEqual("host-token-xyz", claudePeonyEnv["ANTHROPIC_API_KEY"]);
+        Assert.AreEqual("gpt-6.1-sol", claudePeonyEnv["ANTHROPIC_MODEL"]);
+        Assert.IsNull(copilotNativeEnv);
+        Assert.IsNotNull(copilotPeonyEnv);
+        Assert.AreEqual("http://127.0.0.1:19900/compat/anthropic/provider-azure-1", copilotPeonyEnv["PEONYAI_COPILOT_BASE_URL"]);
+        Assert.IsNotNull(piFallbackEnv);
+        Assert.AreEqual("http://127.0.0.1:19900/compat/anthropic/provider-azure-1", piFallbackEnv["PEONYAI_PI_BASE_URL"]);
     }
 
     [TestMethod]

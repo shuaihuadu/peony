@@ -4,6 +4,7 @@ using System.Text.Json;
 using Microsoft.Extensions.AI;
 using PeonyAI.AgentClientProtocol;
 using PeonyAI.ClaudeCode;
+using PeonyAI.Codex;
 using PeonyAI.GithubCopilot;
 using PeonyAI.Models;
 using PeonyAI.PiAgent;
@@ -284,5 +285,78 @@ public sealed class AgentRegistryAndApprovalTests
         CollectionAssert.Contains(piArgs.ToList(), "--provider");
         CollectionAssert.Contains(piArgs.ToList(), "peony");
         CollectionAssert.Contains(piArgs.ToList(), "gpt-6.1-sol");
+    }
+
+    [TestMethod]
+    public void RuntimeModelParsers_ExtractCodexAndClaudeNativeModels()
+    {
+        // Arrange
+        using JsonDocument codexDoc = JsonDocument.Parse("""
+        {
+          "data": [
+            {
+              "id": "gpt-6.1-sol",
+              "displayName": "Azure - GPT-6.1-Sol",
+              "supportedReasoningEfforts": [
+                { "reasoningEffort": "low" },
+                { "reasoningEffort": "high" },
+                { "reasoningEffort": "xhigh" }
+              ],
+              "defaultReasoningEffort": "medium"
+            }
+          ]
+        }
+        """);
+        string claudeSettings = """
+        {
+          "model": "opus",
+          "env": {
+            "ANTHROPIC_DEFAULT_OPUS_MODEL": "claude-opus-5-1",
+            "ANTHROPIC_DEFAULT_SONNET_MODEL": "claude-sonnet-5-5-1"
+          }
+        }
+        """;
+
+        // Act
+        IReadOnlyList<AgentRuntimeModelInfo> codexModels = CodexAgentAdapter.ParseModelListResult(codexDoc.RootElement);
+        IReadOnlyList<AgentRuntimeModelInfo> claudeModels = ClaudeCodeAgentAdapter.ParseSettingsModels(claudeSettings);
+
+        // Assert
+        Assert.HasCount(1, codexModels);
+        Assert.AreEqual("gpt-6.1-sol", codexModels[0].Id);
+        Assert.AreEqual("Azure - GPT-6.1-Sol", codexModels[0].DisplayName);
+        Assert.IsNotNull(codexModels[0].SupportedReasoningEfforts);
+        CollectionAssert.Contains(codexModels[0].SupportedReasoningEfforts!.ToList(), AgentReasoningEffort.ExtraHigh);
+        Assert.AreEqual(AgentReasoningEffort.Medium, codexModels[0].DefaultReasoningEffort);
+
+        Assert.HasCount(3, claudeModels);
+        Assert.AreEqual("opus", claudeModels[0].Id);
+        Assert.AreEqual("claude-opus-5-1", claudeModels[1].Id);
+        Assert.AreEqual("claude-sonnet-5-5-1", claudeModels[2].Id);
+    }
+
+    [TestMethod]
+    public void ReasoningEffortPolicy_HidesSliderForNonReasoningModelsAndMapsByFormat()
+    {
+        // Arrange
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        ModelProviderConfig gpt4o = new("p1", "OpenAI", ModelApiFormat.OpenAIChatCompletions, null, "gpt-4o", true, now) { EndpointType = ModelEndpointType.OpenAI };
+        ModelProviderConfig deepseekChat = new("p2", "DeepSeek", ModelApiFormat.OpenAIChatCompletions, null, "deepseek-chat", true, now) { EndpointType = ModelEndpointType.DeepSeek };
+        ModelProviderConfig claude = new("p3", "Anthropic", ModelApiFormat.AnthropicMessages, null, "claude-sonnet-4-5", true, now) { EndpointType = ModelEndpointType.Anthropic };
+        ModelProviderConfig gemini = new("p4", "Google", ModelApiFormat.GeminiGenerateContent, null, "gemini-2.5-pro", true, now) { EndpointType = ModelEndpointType.Google };
+        ModelProviderConfig azureReasoning = new("p5", "Azure", ModelApiFormat.OpenAIResponses, "https://example.services.ai.azure.com/", "gpt-6.1-sol", true, now) { EndpointType = ModelEndpointType.Azure };
+        using JsonDocument codexNonReasoning = JsonDocument.Parse("""{"data":[{"id":"plain-model","supportedReasoningEfforts":[]}]}""");
+
+        // Act
+        IReadOnlyList<AgentRuntimeModelInfo> codexParsed = CodexAgentAdapter.ParseModelListResult(codexNonReasoning.RootElement);
+
+        // Assert
+        Assert.HasCount(0, gpt4o.SupportedReasoningEfforts);
+        Assert.HasCount(0, deepseekChat.SupportedReasoningEfforts);
+        Assert.HasCount(4, claude.SupportedReasoningEfforts);
+        Assert.HasCount(4, gemini.SupportedReasoningEfforts);
+        Assert.HasCount(5, azureReasoning.SupportedReasoningEfforts);
+        Assert.IsNotNull(codexParsed[0].SupportedReasoningEfforts);
+        Assert.HasCount(0, codexParsed[0].SupportedReasoningEfforts!);
     }
 }

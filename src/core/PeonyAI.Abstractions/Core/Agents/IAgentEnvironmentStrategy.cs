@@ -8,6 +8,11 @@ namespace PeonyAI;
 public interface IAgentEnvironmentStrategy
 {
     /// <summary>
+    /// 获取一个值，指示在任务未显式指定 <c>ModelProviderId</c> 时是否自动回退到第一个已启用的 Peony AI 模型。
+    /// </summary>
+    bool AutoFallbackToDefaultProvider => false;
+
+    /// <summary>
     /// 判断当前策略是否适用于指定智能体标识。
     /// </summary>
     /// <param name="agentId">目标智能体标识。</param>

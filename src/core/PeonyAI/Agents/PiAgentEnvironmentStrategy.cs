@@ -14,6 +14,9 @@ public sealed class PiAgentEnvironmentStrategy(
     private const string LocalBridgeFallbackApiKey = "peony-local-bridge";
 
     /// <inheritdoc />
+    public bool AutoFallbackToDefaultProvider => true;
+
+    /// <inheritdoc />
     public bool CanHandle(string agentId)
     {
         return string.Equals(agentId, "pi-agent", StringComparison.OrdinalIgnoreCase);
