@@ -13,6 +13,7 @@ namespace PeonyAI.Endpoints.Requests;
 /// <param name="ModelId">获取模型名称。</param>
 /// <param name="ContextFiles">获取引用的文件相对路径列表。</param>
 /// <param name="ReasoningEffort">获取可选的推理深度；为空时使用模型或运行时的默认设置。</param>
+/// <param name="RoleModels">获取可选的按角色分配模型映射（如轻量辅助模型、子任务模型）。</param>
 public sealed record CreateTaskRequest(
     Guid? FolderId,
     string Prompt,
@@ -21,4 +22,5 @@ public sealed record CreateTaskRequest(
     string? ModelProviderId = null,
     string? ModelId = null,
     IReadOnlyList<string>? ContextFiles = null,
-    AgentReasoningEffort? ReasoningEffort = null);
+    AgentReasoningEffort? ReasoningEffort = null,
+    IReadOnlyDictionary<string, AgentModelTarget>? RoleModels = null);

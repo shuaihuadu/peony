@@ -107,7 +107,7 @@ public sealed class TasksController(TaskService service) : ControllerBase
         }
 
         OperationResult<TaskRecord> result = await service.CreateAsync(request.FolderId, request.Prompt, request.AgentId,
-            request.ExecutionMode, request.ModelProviderId, request.ModelId, request.ContextFiles, request.ReasoningEffort, ct).ConfigureAwait(false);
+            request.ExecutionMode, request.ModelProviderId, request.ModelId, request.ContextFiles, request.ReasoningEffort, request.RoleModels, ct).ConfigureAwait(false);
         return this.TaskResponse(result);
     }
 
@@ -127,7 +127,7 @@ public sealed class TasksController(TaskService service) : ControllerBase
 
         return this.TaskResponse(await service.SendMessageAsync(id, request.Prompt, request.ContextFiles,
             request.ExpectedWorkspace is not null, request.ExpectedWorkspace?.FolderId,
-            request.ModelProviderId, request.ModelId, request.ReasoningEffort, ct).ConfigureAwait(false));
+            request.ModelProviderId, request.ModelId, request.ReasoningEffort, request.RoleModels, ct).ConfigureAwait(false));
     }
 
     /// <summary>

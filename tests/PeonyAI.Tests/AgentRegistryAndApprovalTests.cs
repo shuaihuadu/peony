@@ -315,6 +315,78 @@ public sealed class AgentRegistryAndApprovalTests
     }
 
     [TestMethod]
+    public async Task ClaudeCodeEnvironmentStrategy_MapsAllSlotsAndRoutesCrossProviderRoleModelsAsync()
+    {
+        // Arrange
+        ModelProviderConfig primary = new(
+            "prov-primary",
+            "Azure Main",
+            ModelApiFormat.OpenAIResponses,
+            "https://example.services.ai.azure.com/",
+            "gpt-6.1-sol",
+            true,
+            DateTimeOffset.UtcNow)
+        {
+            EndpointType = ModelEndpointType.Azure,
+        };
+        ModelProviderConfig auxiliary = new(
+            "prov-ollama",
+            "Local Ollama",
+            ModelApiFormat.OpenAIChatCompletions,
+            "http://127.0.0.1:11434/v1",
+            "llama3.2:latest",
+            true,
+            DateTimeOffset.UtcNow);
+        InMemoryModelSecretStore secrets = new();
+        HostRuntimeEndpoint endpoint = new("http://127.0.0.1:19900", "host-secret");
+        StubModelProviderRepository store = new([primary, auxiliary]);
+        ClaudeCodeEnvironmentStrategy strategy = new(secrets, endpoint, store);
+
+        AgentRunRequest defaultRequest = new(Guid.CreateVersion7(), "/tmp", "hi", AgentExecutionMode.PlanOnly, primary.Id, "gpt-6.1-sol");
+        AgentRunRequest splitRequest = new(Guid.CreateVersion7(), "/tmp", "hi", AgentExecutionMode.PlanOnly, primary.Id, "gpt-6.1-sol")
+        {
+            RoleModels = new Dictionary<string, AgentModelTarget>(StringComparer.Ordinal)
+            {
+                [AgentModelRoles.Auxiliary] = new(auxiliary.Id, "llama3.2:latest"),
+                [AgentModelRoles.Subagent] = new(primary.Id, "gpt-6.1-sol"),
+            },
+        };
+
+        // Act
+        IReadOnlyDictionary<string, string>? defaultEnv = await strategy.BuildEnvironmentAsync(primary, defaultRequest).ConfigureAwait(false);
+        IReadOnlyDictionary<string, string>? splitEnv = await strategy.BuildEnvironmentAsync(primary, splitRequest).ConfigureAwait(false);
+
+        // Assert: default syncs all 6 Claude Code slots to primary model
+        Assert.IsNotNull(defaultEnv);
+        Assert.AreEqual("gpt-6.1-sol", defaultEnv["ANTHROPIC_MODEL"]);
+        Assert.AreEqual("gpt-6.1-sol", defaultEnv["ANTHROPIC_SMALL_FAST_MODEL"]);
+        Assert.AreEqual("gpt-6.1-sol", defaultEnv["ANTHROPIC_DEFAULT_HAIKU_MODEL"]);
+        Assert.AreEqual("gpt-6.1-sol", defaultEnv["ANTHROPIC_DEFAULT_SONNET_MODEL"]);
+        Assert.AreEqual("gpt-6.1-sol", defaultEnv["ANTHROPIC_DEFAULT_OPUS_MODEL"]);
+        Assert.AreEqual("gpt-6.1-sol", defaultEnv["CLAUDE_CODE_SUBAGENT_MODEL"]);
+
+        // Assert: cross-provider auxiliary role is encoded with peony-route and preserves colon in model name
+        Assert.IsNotNull(splitEnv);
+        string routedAux = splitEnv["ANTHROPIC_SMALL_FAST_MODEL"];
+        Assert.AreEqual(routedAux, splitEnv["ANTHROPIC_DEFAULT_HAIKU_MODEL"]);
+        Assert.IsTrue(AnthropicBridgeModelRoute.TryParse(routedAux, out string parsedProviderId, out string parsedModelId));
+        Assert.AreEqual("prov-ollama", parsedProviderId);
+        Assert.AreEqual("llama3.2:latest", parsedModelId);
+        Assert.AreEqual("gpt-6.1-sol", splitEnv["CLAUDE_CODE_SUBAGENT_MODEL"]);
+
+        // Assert: ClaudeCodeAgentAdapter forwards all non-secret slot overrides into --settings
+        AgentRunRequest adapterRequest = splitRequest with { EnvironmentVariables = splitEnv };
+        List<string> args = ClaudeCodeAgentAdapter.BuildArguments(adapterRequest).ToList();
+        int idx = args.IndexOf("--settings");
+        Assert.IsTrue(idx >= 0 && idx + 1 < args.Count);
+        string settingsJson = args[idx + 1];
+        StringAssert.Contains(settingsJson, "ANTHROPIC_SMALL_FAST_MODEL");
+        StringAssert.Contains(settingsJson, "ANTHROPIC_DEFAULT_HAIKU_MODEL");
+        StringAssert.Contains(settingsJson, "CLAUDE_CODE_SUBAGENT_MODEL");
+        Assert.IsFalse(settingsJson.Contains("host-secret", StringComparison.Ordinal));
+    }
+
+    [TestMethod]
     public void RuntimeModelParsers_ExtractCodexAndClaudeNativeModels()
     {
         // Arrange
@@ -385,5 +457,17 @@ public sealed class AgentRegistryAndApprovalTests
         Assert.HasCount(5, azureReasoning.SupportedReasoningEfforts);
         Assert.IsNotNull(codexParsed[0].SupportedReasoningEfforts);
         Assert.HasCount(0, codexParsed[0].SupportedReasoningEfforts!);
+    }
+
+    private sealed class StubModelProviderRepository(IReadOnlyList<ModelProviderConfig> providers) : IModelProviderRepository
+    {
+        public Task<IReadOnlyList<ModelProviderConfig>> ListModelProvidersAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult(providers);
+
+        public Task<ModelProviderConfig> UpsertModelProviderAsync(ModelProviderConfig provider, CancellationToken cancellationToken = default) =>
+            Task.FromResult(provider);
+
+        public Task<bool> DeleteModelProviderAsync(string providerId, CancellationToken cancellationToken = default) =>
+            Task.FromResult(false);
     }
 }

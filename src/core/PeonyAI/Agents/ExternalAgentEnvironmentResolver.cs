@@ -17,7 +17,7 @@ public sealed class ExternalAgentEnvironmentResolver(
     IEnumerable<IAgentEnvironmentStrategy>? strategies = null,
     ModelConnectionResolver? connectionResolver = null)
 {
-    private readonly IReadOnlyList<IAgentEnvironmentStrategy> _strategies = BuildStrategies(secretStore, hostEndpoint, strategies, connectionResolver);
+    private readonly IReadOnlyList<IAgentEnvironmentStrategy> _strategies = BuildStrategies(store, secretStore, hostEndpoint, strategies, connectionResolver);
 
     /// <summary>
     /// 为目标外部智能体执行请求解析并合并所需的子进程环境变量。
@@ -73,6 +73,7 @@ public sealed class ExternalAgentEnvironmentResolver(
     }
 
     private static List<IAgentEnvironmentStrategy> BuildStrategies(
+        IModelProviderRepository store,
         IModelSecretStore secretStore,
         HostRuntimeEndpoint hostEndpoint,
         IEnumerable<IAgentEnvironmentStrategy>? customStrategies,
@@ -86,7 +87,7 @@ public sealed class ExternalAgentEnvironmentResolver(
 
         if (!list.Any(static s => s is ClaudeCodeEnvironmentStrategy))
         {
-            list.Add(new ClaudeCodeEnvironmentStrategy(secretStore, hostEndpoint));
+            list.Add(new ClaudeCodeEnvironmentStrategy(secretStore, hostEndpoint, store));
         }
 
         if (!list.Any(static s => s is PiAgentEnvironmentStrategy))

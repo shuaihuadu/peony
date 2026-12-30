@@ -14,6 +14,15 @@ export class HostRequestError extends Error {
 
 export type ExecutionMode = "PlanOnly" | "AskBeforeEdit" | "AutoHandle";
 export type ReasoningEffort = "None" | "Low" | "Medium" | "High" | "ExtraHigh";
+
+export interface AgentModelTarget {
+    providerId: string;
+    modelId?: string | null;
+}
+
+export type AgentRoleModels = Partial<
+    Record<"auxiliary" | "subagent", AgentModelTarget>
+>;
 export type AgentModelSelectionPolicy = "PeonyOnly" | "RuntimeOrPeony" | "RuntimeOnly";
 
 export interface AgentRuntimeModelInfo {
@@ -544,6 +553,7 @@ export const hostClient = {
         modelProviderId?: string | null;
         modelId?: string | null;
         reasoningEffort?: ReasoningEffort | null;
+        roleModels?: AgentRoleModels;
         contextFiles?: string[];
     }) =>
         requestJson<TaskRecord>("/api/tasks", {
@@ -558,6 +568,7 @@ export const hostClient = {
         modelProviderId?: string | null,
         modelId?: string | null,
         reasoningEffort?: ReasoningEffort | null,
+        roleModels?: AgentRoleModels,
     ) =>
         requestJson<TaskRecord>(
             `/api/tasks/${encodeURIComponent(taskId)}/messages`,
@@ -570,6 +581,9 @@ export const hostClient = {
                     ...(modelProviderId ? { modelProviderId } : {}),
                     ...(modelId ? { modelId } : {}),
                     ...(reasoningEffort ? { reasoningEffort } : {}),
+                    ...(roleModels && Object.keys(roleModels).length > 0
+                        ? { roleModels }
+                        : {}),
                 }),
             },
         ),

@@ -274,10 +274,22 @@ public sealed class ClaudeCodeAgentAdapter(IExternalProcessRunner processRunner)
             envOverrides["ANTHROPIC_FOUNDRY_RESOURCE"] = string.Empty;
             envOverrides["ANTHROPIC_BASE_URL"] = environmentVariables!["ANTHROPIC_BASE_URL"];
 
-            if (environmentVariables.TryGetValue("ANTHROPIC_MODEL", out string? model)
-                && !string.IsNullOrWhiteSpace(model))
+            string[] modelKeys =
+            [
+                "ANTHROPIC_MODEL",
+                "ANTHROPIC_SMALL_FAST_MODEL",
+                "ANTHROPIC_DEFAULT_HAIKU_MODEL",
+                "ANTHROPIC_DEFAULT_SONNET_MODEL",
+                "ANTHROPIC_DEFAULT_OPUS_MODEL",
+                "CLAUDE_CODE_SUBAGENT_MODEL",
+            ];
+            foreach (string key in modelKeys)
             {
-                envOverrides["ANTHROPIC_MODEL"] = model;
+                if (environmentVariables.TryGetValue(key, out string? modelValue)
+                    && !string.IsNullOrWhiteSpace(modelValue))
+                {
+                    envOverrides[key] = modelValue;
+                }
             }
         }
 

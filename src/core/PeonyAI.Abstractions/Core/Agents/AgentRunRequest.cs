@@ -39,4 +39,10 @@ public sealed record AgentRunRequest(
     /// 获取可选的推理深度；为空时使用模型或运行时的默认设置。
     /// </summary>
     public AgentReasoningEffort? ReasoningEffort { get; init; }
+
+    /// <summary>
+    /// 获取可选的按角色分配模型映射（如 <see cref="AgentModelRoles.Auxiliary"/>、<see cref="AgentModelRoles.Subagent"/>）；
+    /// 未指定时由各外部运行时策略自动同步使用主模型。
+    /// </summary>
+    public IReadOnlyDictionary<string, AgentModelTarget>? RoleModels { get; init; }
 }

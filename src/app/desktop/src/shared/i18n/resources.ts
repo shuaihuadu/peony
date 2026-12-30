@@ -85,6 +85,12 @@ export interface UiDictionary {
         peonyModelsGroup: string;
         runtimeDefaultModel: string;
         noCustomModels: string;
+        claudeRoleHint: string;
+        claudeRoleCustomize: string;
+        claudeRoleCollapse: string;
+        claudeRoleAuxiliary: string;
+        claudeRoleSubagent: string;
+        claudeRoleFollowMain: string;
         reasoningLabel: string;
         reasoningTitle: string;
         reasoningDefault: string;
@@ -336,6 +342,12 @@ export const resources: Record<AppLocale, UiDictionary> = {
             peonyModelsGroup: "自定义模型",
             runtimeDefaultModel: "默认",
             noCustomModels: "暂未添加模型",
+            claudeRoleHint: "辅助与子任务默认同步使用此模型",
+            claudeRoleCustomize: "自定义分配",
+            claudeRoleCollapse: "收起",
+            claudeRoleAuxiliary: "轻量辅助",
+            claudeRoleSubagent: "子任务",
+            claudeRoleFollowMain: "跟随主模型",
             reasoningLabel: "思考",
             reasoningTitle: "思考深度",
             reasoningDefault: "默认",
@@ -619,6 +631,12 @@ export const resources: Record<AppLocale, UiDictionary> = {
             addFolder: "Change conversation folder",
             attachFile: "Attach",
             drawerLabel: "Results & Files",
+            claudeRoleHint: "Helper & sub-tasks follow this model by default",
+            claudeRoleCustomize: "Customize",
+            claudeRoleCollapse: "Hide",
+            claudeRoleAuxiliary: "Quick helper",
+            claudeRoleSubagent: "Sub-tasks",
+            claudeRoleFollowMain: "Follow main model",
             defaultModel: "Default model",
             manageModels: "Manage AI models",
             runtimeModelsGroup: "Built-in",

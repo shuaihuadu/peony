@@ -11,13 +11,15 @@ namespace PeonyAI.Endpoints.Requests;
 /// <param name="ModelProviderId">获取可选的模型提供方编号；未传时沿用智能体或系统默认模型。</param>
 /// <param name="ModelId">获取可选的模型或部署名称。</param>
 /// <param name="ReasoningEffort">获取可选的推理深度；为空时使用模型或运行时的默认设置。</param>
+/// <param name="RoleModels">获取可选的按角色分配模型映射（如轻量辅助模型、子任务模型）。</param>
 public sealed record SendTaskMessageRequest(
     string Prompt,
     IReadOnlyList<string>? ContextFiles = null,
     SendTaskMessageRequest.WorkspaceSelection? ExpectedWorkspace = null,
     string? ModelProviderId = null,
     string? ModelId = null,
-    AgentReasoningEffort? ReasoningEffort = null)
+    AgentReasoningEffort? ReasoningEffort = null,
+    IReadOnlyDictionary<string, AgentModelTarget>? RoleModels = null)
 {
     /// <summary>
     /// 表示用户明确选定的工作文件夹。

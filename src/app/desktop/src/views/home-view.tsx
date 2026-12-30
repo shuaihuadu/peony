@@ -11,6 +11,7 @@ import {
     hostClient,
     HostRequestError,
     type AgentModelSelectionPolicy,
+    type AgentRoleModels,
     type ApprovalAction,
     type ExecutionMode,
     type ReasoningEffort,
@@ -27,6 +28,49 @@ import { LogoAnimation } from "./logo-animation";
 import { TaskListRow } from "./task-list-row";
 
 const taskPageSize = 20;
+const claudeRoleModelsStorageKey = "peony.claudeRoleModels.v1";
+
+interface ClaudeRoleModelSelections {
+    auxiliaryProviderId: string | null;
+    subagentProviderId: string | null;
+}
+
+const readStoredClaudeRoleModels = (): ClaudeRoleModelSelections => {
+    if (typeof window === "undefined") {
+        return { auxiliaryProviderId: null, subagentProviderId: null };
+    }
+    try {
+        const raw = window.localStorage.getItem(claudeRoleModelsStorageKey);
+        if (!raw) return { auxiliaryProviderId: null, subagentProviderId: null };
+        const parsed = JSON.parse(raw) as Partial<ClaudeRoleModelSelections>;
+        return {
+            auxiliaryProviderId:
+                typeof parsed.auxiliaryProviderId === "string" &&
+                parsed.auxiliaryProviderId.trim()
+                    ? parsed.auxiliaryProviderId
+                    : null,
+            subagentProviderId:
+                typeof parsed.subagentProviderId === "string" &&
+                parsed.subagentProviderId.trim()
+                    ? parsed.subagentProviderId
+                    : null,
+        };
+    } catch {
+        return { auxiliaryProviderId: null, subagentProviderId: null };
+    }
+};
+
+const writeStoredClaudeRoleModels = (next: ClaudeRoleModelSelections) => {
+    if (typeof window === "undefined") return;
+    try {
+        window.localStorage.setItem(
+            claudeRoleModelsStorageKey,
+            JSON.stringify(next),
+        );
+    } catch {
+        // Ignore storage quota or private-mode errors.
+    }
+};
 
 const normalizeMode = (raw: ExecutionMode | number): ExecutionMode => {
     if (raw === 0 || raw === "PlanOnly") return "PlanOnly";
@@ -117,6 +161,9 @@ export function HomeView() {
     const [modelPopoverTab, setModelPopoverTab] = useState<"runtime" | "peony">(
         "runtime",
     );
+    const [claudeRoleModels, setClaudeRoleModels] =
+        useState<ClaudeRoleModelSelections>(readStoredClaudeRoleModels);
+    const [claudeRoleEditorOpen, setClaudeRoleEditorOpen] = useState(false);
     const [eventsByTask, setEventsByTask] = useState<
         Record<string, StreamedTaskEvent[]>
     >({});
@@ -676,6 +723,38 @@ export function HomeView() {
                   ? effectiveModelChoice.modelId ?? undefined
                   : undefined;
         const chosenReasoningEffort = effectiveReasoningEffort ?? undefined;
+        const chosenRoleModels: AgentRoleModels | undefined = (() => {
+            if (
+                normalizedActiveAgentId !== "claude-code" ||
+                effectiveModelChoice?.kind !== "peony"
+            ) {
+                return undefined;
+            }
+            const resolved: AgentRoleModels = {};
+            const auxProvider = claudeRoleModels.auxiliaryProviderId
+                ? enabledModelProviders.find(
+                      (p) => p.id === claudeRoleModels.auxiliaryProviderId,
+                  )
+                : undefined;
+            if (auxProvider) {
+                resolved.auxiliary = {
+                    providerId: auxProvider.id,
+                    modelId: auxProvider.defaultModel,
+                };
+            }
+            const subProvider = claudeRoleModels.subagentProviderId
+                ? enabledModelProviders.find(
+                      (p) => p.id === claudeRoleModels.subagentProviderId,
+                  )
+                : undefined;
+            if (subProvider) {
+                resolved.subagent = {
+                    providerId: subProvider.id,
+                    modelId: subProvider.defaultModel,
+                };
+            }
+            return Object.keys(resolved).length > 0 ? resolved : undefined;
+        })();
         const filesToSend = attachedFiles.length > 0 ? attachedFiles : undefined;
         try {
             if (!activeTask) {
@@ -687,6 +766,7 @@ export function HomeView() {
                     ...(chosenProviderId ? { modelProviderId: chosenProviderId } : {}),
                     ...(chosenModelId ? { modelId: chosenModelId } : {}),
                     ...(chosenReasoningEffort ? { reasoningEffort: chosenReasoningEffort } : {}),
+                    ...(chosenRoleModels ? { roleModels: chosenRoleModels } : {}),
                     contextFiles: filesToSend,
                 });
                 setPrompt((current) => current === prompt ? "" : current);
@@ -705,6 +785,7 @@ export function HomeView() {
                     chosenProviderId,
                     chosenModelId,
                     chosenReasoningEffort,
+                    chosenRoleModels,
                 );
                 if (useAppStore.getState().selectedTaskId === activeTask.id) {
                     setPrompt((current) => current === prompt ? "" : current);
@@ -1451,6 +1532,54 @@ export function HomeView() {
                                             : allowsRuntimeModels
                                               ? "runtime"
                                               : "peony";
+                                    const isClaudeCode =
+                                        normalizedActiveAgentId === "claude-code";
+                                    const activeAuxProvider =
+                                        claudeRoleModels.auxiliaryProviderId
+                                            ? enabledModelProviders.find(
+                                                  (p) =>
+                                                      p.id ===
+                                                      claudeRoleModels.auxiliaryProviderId,
+                                              ) ?? null
+                                            : null;
+                                    const activeSubProvider =
+                                        claudeRoleModels.subagentProviderId
+                                            ? enabledModelProviders.find(
+                                                  (p) =>
+                                                      p.id ===
+                                                      claudeRoleModels.subagentProviderId,
+                                              ) ?? null
+                                            : null;
+                                    const activeClaudeRoleCount =
+                                        isClaudeCode &&
+                                        effectiveModelChoice?.kind === "peony"
+                                            ? (activeAuxProvider ? 1 : 0) +
+                                              (activeSubProvider ? 1 : 0)
+                                            : 0;
+                                    const claudeRoleSummaryParts: string[] = [];
+                                    if (activeAuxProvider) {
+                                        claudeRoleSummaryParts.push(
+                                            `${t.home.claudeRoleAuxiliary}: ${activeAuxProvider.defaultModel}`,
+                                        );
+                                    }
+                                    if (activeSubProvider) {
+                                        claudeRoleSummaryParts.push(
+                                            `${t.home.claudeRoleSubagent}: ${activeSubProvider.defaultModel}`,
+                                        );
+                                    }
+                                    const updateClaudeRoleModel = (
+                                        slot:
+                                            | "auxiliaryProviderId"
+                                            | "subagentProviderId",
+                                        value: string,
+                                    ) => {
+                                        const next: ClaudeRoleModelSelections = {
+                                            ...claudeRoleModels,
+                                            [slot]: value || null,
+                                        };
+                                        setClaudeRoleModels(next);
+                                        writeStoredClaudeRoleModels(next);
+                                    };
                                     return (
                                         <div
                                             className="popover-anchor"
@@ -1476,6 +1605,11 @@ export function HomeView() {
                                                 <span>
                                                     {activeModelButtonLabel}
                                                 </span>
+                                                {activeClaudeRoleCount > 0 && (
+                                                    <span className="pill-role-badge">
+                                                        +{activeClaudeRoleCount}
+                                                    </span>
+                                                )}
                                             </button>
                                             {openPopover === "model" && (
                                                 <div className="popover model-popover">
@@ -1638,6 +1772,165 @@ export function HomeView() {
                                                         activeModelTab ===
                                                             "peony" && (
                                                             <>
+                                                                {isClaudeCode &&
+                                                                    enabledModelProviders.length >
+                                                                        0 && (
+                                                                        <>
+                                                                            <div className="popover-divider" />
+                                                                            <div className="model-popover-roles">
+                                                                                <div className="model-popover-roles-head">
+                                                                                    <span className="model-popover-roles-hint">
+                                                                                        {claudeRoleSummaryParts.length >
+                                                                                        0
+                                                                                            ? claudeRoleSummaryParts.join(
+                                                                                                  " · ",
+                                                                                              )
+                                                                                            : t
+                                                                                                  .home
+                                                                                                  .claudeRoleHint}
+                                                                                    </span>
+                                                                                    <button
+                                                                                        type="button"
+                                                                                        className="model-popover-roles-toggle"
+                                                                                        onClick={() =>
+                                                                                            setClaudeRoleEditorOpen(
+                                                                                                (
+                                                                                                    prev,
+                                                                                                ) =>
+                                                                                                    !prev,
+                                                                                            )
+                                                                                        }
+                                                                                    >
+                                                                                        {claudeRoleEditorOpen
+                                                                                            ? t
+                                                                                                  .home
+                                                                                                  .claudeRoleCollapse
+                                                                                            : t
+                                                                                                  .home
+                                                                                                  .claudeRoleCustomize}
+                                                                                    </button>
+                                                                                </div>
+                                                                                {claudeRoleEditorOpen && (
+                                                                                    <div className="model-popover-roles-grid">
+                                                                                        <label className="model-popover-role-row">
+                                                                                            <span className="model-popover-role-label">
+                                                                                                {
+                                                                                                    t
+                                                                                                        .home
+                                                                                                        .claudeRoleAuxiliary
+                                                                                                }
+                                                                                            </span>
+                                                                                            <select
+                                                                                                className="model-popover-role-select"
+                                                                                                value={
+                                                                                                    activeAuxProvider?.id ??
+                                                                                                    ""
+                                                                                                }
+                                                                                                onChange={(
+                                                                                                    e,
+                                                                                                ) =>
+                                                                                                    updateClaudeRoleModel(
+                                                                                                        "auxiliaryProviderId",
+                                                                                                        e
+                                                                                                            .target
+                                                                                                            .value,
+                                                                                                    )
+                                                                                                }
+                                                                                            >
+                                                                                                <option value="">
+                                                                                                    {
+                                                                                                        t
+                                                                                                            .home
+                                                                                                            .claudeRoleFollowMain
+                                                                                                    }
+                                                                                                </option>
+                                                                                                {enabledModelProviders.map(
+                                                                                                    (
+                                                                                                        provider,
+                                                                                                    ) => (
+                                                                                                        <option
+                                                                                                            key={
+                                                                                                                provider.id
+                                                                                                            }
+                                                                                                            value={
+                                                                                                                provider.id
+                                                                                                            }
+                                                                                                        >
+                                                                                                            {
+                                                                                                                provider.defaultModel
+                                                                                                            }{" "}
+                                                                                                            (
+                                                                                                            {
+                                                                                                                provider.name
+                                                                                                            }
+                                                                                                            )
+                                                                                                        </option>
+                                                                                                    ),
+                                                                                                )}
+                                                                                            </select>
+                                                                                        </label>
+                                                                                        <label className="model-popover-role-row">
+                                                                                            <span className="model-popover-role-label">
+                                                                                                {
+                                                                                                    t
+                                                                                                        .home
+                                                                                                        .claudeRoleSubagent
+                                                                                                }
+                                                                                            </span>
+                                                                                            <select
+                                                                                                className="model-popover-role-select"
+                                                                                                value={
+                                                                                                    activeSubProvider?.id ??
+                                                                                                    ""
+                                                                                                }
+                                                                                                onChange={(
+                                                                                                    e,
+                                                                                                ) =>
+                                                                                                    updateClaudeRoleModel(
+                                                                                                        "subagentProviderId",
+                                                                                                        e
+                                                                                                            .target
+                                                                                                            .value,
+                                                                                                    )
+                                                                                                }
+                                                                                            >
+                                                                                                <option value="">
+                                                                                                    {
+                                                                                                        t
+                                                                                                            .home
+                                                                                                            .claudeRoleFollowMain
+                                                                                                    }
+                                                                                                </option>
+                                                                                                {enabledModelProviders.map(
+                                                                                                    (
+                                                                                                        provider,
+                                                                                                    ) => (
+                                                                                                        <option
+                                                                                                            key={
+                                                                                                                provider.id
+                                                                                                            }
+                                                                                                            value={
+                                                                                                                provider.id
+                                                                                                            }
+                                                                                                        >
+                                                                                                            {
+                                                                                                                provider.defaultModel
+                                                                                                            }{" "}
+                                                                                                            (
+                                                                                                            {
+                                                                                                                provider.name
+                                                                                                            }
+                                                                                                            )
+                                                                                                        </option>
+                                                                                                    ),
+                                                                                                )}
+                                                                                            </select>
+                                                                                        </label>
+                                                                                    </div>
+                                                                                )}
+                                                                            </div>
+                                                                        </>
+                                                                    )}
                                                                 <div className="popover-divider" />
                                                                 <button
                                                                     className="popover-item"

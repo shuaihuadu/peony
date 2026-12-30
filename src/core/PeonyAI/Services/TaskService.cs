@@ -156,7 +156,7 @@ public sealed class TaskService(ITaskRepository tasks, IFolderRepository folders
     public Task<OperationResult<TaskRecord>> CreateAsync(
         Guid? folderId, string prompt, string? agentId, AgentExecutionMode executionMode,
         string? modelProviderId, string? modelId, IReadOnlyList<string>? contextFiles, CancellationToken cancellationToken = default) =>
-        this.CreateAsync(folderId, prompt, agentId, executionMode, modelProviderId, modelId, contextFiles, null, cancellationToken);
+        this.CreateAsync(folderId, prompt, agentId, executionMode, modelProviderId, modelId, contextFiles, null, null, cancellationToken);
 
     /// <summary>
     /// 创建任务并在后台启动执行，可选指定本轮推理深度。
@@ -169,13 +169,16 @@ public sealed class TaskService(ITaskRepository tasks, IFolderRepository folders
     /// <param name="modelId">模型标识；为 <see langword="null"/> 时使用智能体的默认设置。</param>
     /// <param name="contextFiles">附加给智能体的上下文文件；为 <see langword="null"/> 时不附加文件。</param>
     /// <param name="reasoningEffort">可选的推理深度；为空时使用模型或运行时的默认设置。</param>
+    /// <param name="roleModels">可选的按角色分配模型映射（如轻量辅助模型、子任务模型）。</param>
     /// <param name="cancellationToken">取消令牌。</param>
     /// <returns>已创建的任务，不代表执行成功；找不到目录记录时返回缺失信息，不创建任务。</returns>
     /// <remarks>先保存任务，再准备执行。准备失败时，已保存的任务不会撤销。</remarks>
     public async Task<OperationResult<TaskRecord>> CreateAsync(
         Guid? folderId, string prompt, string? agentId, AgentExecutionMode executionMode,
         string? modelProviderId, string? modelId, IReadOnlyList<string>? contextFiles,
-        AgentReasoningEffort? reasoningEffort, CancellationToken cancellationToken = default)
+        AgentReasoningEffort? reasoningEffort,
+        IReadOnlyDictionary<string, AgentModelTarget>? roleModels = null,
+        CancellationToken cancellationToken = default)
     {
         FolderInfo? folder = folderId is Guid requestedFolderId
             ? await folders.GetFolderAsync(requestedFolderId, cancellationToken).ConfigureAwait(false)
@@ -216,6 +219,7 @@ public sealed class TaskService(ITaskRepository tasks, IFolderRepository folders
         {
             CanApproveMcpCalls = true,
             ReasoningEffort = reasoningEffort,
+            RoleModels = roleModels,
         };
         coordinator.StartWorkspaceConversation(runRequest, adapter, selectedAgentId, folder.Id);
         return new(task);
@@ -230,7 +234,7 @@ public sealed class TaskService(ITaskRepository tasks, IFolderRepository folders
     /// <param name="cancellationToken">取消令牌。</param>
     /// <returns>继续执行后的任务信息，或任务不存在等失败原因。</returns>
     public Task<OperationResult<TaskRecord>> SendMessageAsync(Guid id, string prompt, IReadOnlyList<string>? contextFiles, CancellationToken cancellationToken = default) =>
-        this.SendMessageAsync(id, prompt, contextFiles, false, null, null, null, null, cancellationToken);
+        this.SendMessageAsync(id, prompt, contextFiles, false, null, null, null, null, null, cancellationToken);
 
     /// <summary>
     /// 仅在目录仍与发送方选择一致时，继续任务会话。
@@ -244,7 +248,7 @@ public sealed class TaskService(ITaskRepository tasks, IFolderRepository folders
     /// <returns>任务或目录冲突、缺失等错误。</returns>
     public Task<OperationResult<TaskRecord>> SendMessageAsync(Guid id, string prompt, IReadOnlyList<string>? contextFiles,
         bool checkWorkspace, Guid? expectedFolderId, CancellationToken cancellationToken = default) =>
-        this.SendMessageAsync(id, prompt, contextFiles, checkWorkspace, expectedFolderId, null, null, null, cancellationToken);
+        this.SendMessageAsync(id, prompt, contextFiles, checkWorkspace, expectedFolderId, null, null, null, null, cancellationToken);
 
     /// <summary>
     /// 仅在目录仍与发送方选择一致时，按指定模型继续任务会话。
@@ -257,11 +261,14 @@ public sealed class TaskService(ITaskRepository tasks, IFolderRepository folders
     /// <param name="modelProviderId">本次对话选用的模型提供方编号；为空时回退使用智能体默认设置。</param>
     /// <param name="modelId">本次对话选用的模型名称；为空时回退使用默认模型。</param>
     /// <param name="reasoningEffort">可选的推理深度；为空时使用模型或运行时的默认设置。</param>
+    /// <param name="roleModels">可选的按角色分配模型映射（如轻量辅助模型、子任务模型）。</param>
     /// <param name="cancellationToken">取消令牌。</param>
     /// <returns>继续执行后的任务信息，或目录冲突、任务缺失等错误。</returns>
     public async Task<OperationResult<TaskRecord>> SendMessageAsync(Guid id, string prompt, IReadOnlyList<string>? contextFiles,
         bool checkWorkspace, Guid? expectedFolderId, string? modelProviderId, string? modelId,
-        AgentReasoningEffort? reasoningEffort = null, CancellationToken cancellationToken = default)
+        AgentReasoningEffort? reasoningEffort = null,
+        IReadOnlyDictionary<string, AgentModelTarget>? roleModels = null,
+        CancellationToken cancellationToken = default)
     {
         using TaskExecutionCoordinator.TaskMutation mutation = await coordinator.EnterMutationAsync(id, cancellationToken).ConfigureAwait(false);
         TaskRecord? task = await this.GetAsync(id, cancellationToken).ConfigureAwait(false);
@@ -303,6 +310,7 @@ public sealed class TaskService(ITaskRepository tasks, IFolderRepository folders
         {
             CanApproveMcpCalls = true,
             ReasoningEffort = reasoningEffort,
+            RoleModels = roleModels,
         };
         return coordinator.StartWorkspaceConversation(runRequest, adapter, task.AgentId, folder.Id, task.FolderId)
             ? new(task with { HasWorkspaceHistory = true })

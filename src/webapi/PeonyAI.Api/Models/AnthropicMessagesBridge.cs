@@ -61,13 +61,33 @@ public sealed class AnthropicMessagesBridge(
         using (requestDoc)
         {
             TranslatedRequest translated = TranslateRequest(requestDoc.RootElement, provider.DefaultModel);
+            ModelProviderConfig effectiveProvider = provider;
             string effectiveModel = !string.IsNullOrWhiteSpace(translated.RequestedModel)
                 ? translated.RequestedModel
                 : provider.DefaultModel;
 
+            if (AnthropicBridgeModelRoute.TryParse(translated.RequestedModel, out string routedProviderId, out string routedModelId))
+            {
+                ModelProviderConfig? routedProvider = providers.FirstOrDefault(p =>
+                    string.Equals(p.Id, routedProviderId, StringComparison.OrdinalIgnoreCase));
+                if (routedProvider is null)
+                {
+                    await WriteAnthropicErrorAsync(
+                        httpContext,
+                        StatusCodes.Status404NotFound,
+                        "not_found_error",
+                        $"Routed model provider '{routedProviderId}' was not found.",
+                        cancellationToken).ConfigureAwait(false);
+                    return;
+                }
+
+                effectiveProvider = routedProvider;
+                effectiveModel = routedModelId;
+            }
+
             try
             {
-                using IChatClient chatClient = chatClientFactory.CreateClient(provider, effectiveModel);
+                using IChatClient chatClient = chatClientFactory.CreateClient(effectiveProvider, effectiveModel);
                 if (translated.Stream)
                 {
                     await WriteStreamingResponseAsync(httpContext, chatClient, translated, effectiveModel, cancellationToken).ConfigureAwait(false);
@@ -86,7 +106,7 @@ public sealed class AnthropicMessagesBridge(
                 logger.LogWarning(
                     ex,
                     "AnthropicMessagesBridge request failed for provider {ProviderId} (model={Model}, stream={Stream}, responseStarted={ResponseStarted}).",
-                    providerId,
+                    effectiveProvider.Id,
                     effectiveModel,
                     translated.Stream,
                     httpContext.Response.HasStarted);
