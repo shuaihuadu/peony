@@ -18,6 +18,9 @@ export interface PeonyAIDesktopApi {
   getHostConnection: () => Promise<HostConnection | null>;
   getHostLifecycle: () => Promise<HostLifecycle>;
   retryHost: () => Promise<void>;
+  getHostLogs?: () => Promise<string[]>;
+  getDataDirectory?: () => Promise<string>;
+  openDataDirectory?: (preferredPath?: string) => Promise<boolean>;
   selectDirectory: (defaultPath?: string) => Promise<string | null>;
   selectFiles: (options?: {
     defaultPath?: string;

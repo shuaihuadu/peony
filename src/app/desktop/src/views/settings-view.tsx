@@ -16,6 +16,7 @@ import {
 } from "../shared/network/host-client";
 import { useAppStore, type SettingsSection } from "../stores/app-store";
 import type { LocalService } from "../shared/network/use-local-service";
+import { OtherSettingsSection } from "./other-settings-section";
 
 const PALETTE = [
     "#5a45c6",
@@ -249,7 +250,7 @@ export function SettingsView({ service }: { service: LocalService }) {
         { id: "agents", label: t.settings.navAgents },
         { id: "models", label: t.settings.navModels },
         { id: "safety", label: t.settings.navSafety },
-        { id: "connection", label: t.connection.title },
+        { id: "connection", label: t.settings.navOther },
     ];
 
     const handleSaveProfile = async () => {
@@ -754,20 +755,12 @@ export function SettingsView({ service }: { service: LocalService }) {
             <div className="page-scroll">
                 <div className="page-container">
                     {settingsSection === "connection" && (
-                        <>
-                            <div className="page-section-head">
-                                <div><h2>{t.connection.title}</h2></div>
-                                {service.state !== "browser" && (
-                                    <button className="btn-secondary" type="button" disabled={service.checking || service.retrying} onClick={() => service.check()}>
-                                        {service.checking ? t.connection.checkInProgress : t.connection.check}
-                                    </button>
-                                )}
-                            </div>
-                            <div className="studio-group">
-                                <p role="status">{t.connection[service.state]}</p>
-                                {service.issue && <p>{t.connection.issues[service.issue]}</p>}
-                            </div>
-                        </>
+                        <OtherSettingsSection
+                            locale={locale}
+                            service={service}
+                            adapters={adapters}
+                            showToast={showToast}
+                        />
                     )}
                     {settingsSection === "profile" && profileDraft && (
                         <>

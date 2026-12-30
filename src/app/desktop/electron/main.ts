@@ -11,8 +11,8 @@ import {
 } from "electron";
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { extname, isAbsolute, join } from "node:path";
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { dirname, extname, isAbsolute, join } from "node:path";
 import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
 import type { HostConnection, HostLifecycle } from "../src/global.js";
@@ -53,6 +53,29 @@ let localSidecarProcess: ChildProcess | null = null;
 let migratorProcess: ChildProcess | null = null;
 let startingSidecar: Promise<void> | null = null;
 let quitting = false;
+const maxHostLogLines = 150;
+const hostLogs: string[] = [];
+
+const sanitizeHostLogLine = (raw: string, hostToken?: string): string => {
+    let cleaned = raw.replace(/\r?\n/g, "").trimEnd();
+    if (hostToken) {
+        cleaned = cleaned.split(hostToken).join("<REDACTED>");
+    }
+    cleaned = cleaned.replace(/(Bearer\s+)[A-Za-z0-9._~+/=-]+/gi, "$1<REDACTED>");
+    cleaned = cleaned.replace(/((?:api[_-]?key|x-api-key|x-peonyai-token|authorization|secret|password)\s*[:=]\s*)[^\s,;"]+/gi, "$1<REDACTED>");
+    return cleaned;
+};
+
+const appendHostLog = (source: "stdout" | "stderr", line: string, hostToken?: string): void => {
+    if (!line || line.startsWith("PEONYAI_HOST_READY ")) return;
+    const sanitized = sanitizeHostLogLine(line, hostToken);
+    if (!sanitized) return;
+    const stamp = new Date().toISOString().slice(11, 19);
+    hostLogs.push(`[${stamp}] [${source}] ${sanitized}`);
+    if (hostLogs.length > maxHostLogLines) {
+        hostLogs.splice(0, hostLogs.length - maxHostLogLines);
+    }
+};
 
 const getSecretsFilePath = (): string => {
     const dir = app.getPath("userData");
@@ -169,9 +192,14 @@ async function launchLocalSidecar(): Promise<void> {
 
     const child = spawn(executablePath, [], {
         env: { ...environment, PEONYAI_REPORT_HOST_READY: "1", PEONYAI_PACKAGED_DESKTOP: "1" },
-        stdio: ["ignore", "pipe", "ignore"],
+        stdio: ["ignore", "pipe", "pipe"],
     });
     localSidecarProcess = child;
+    if (child.stderr) {
+        const stderrReader = createInterface({ input: child.stderr });
+        stderrReader.on("line", (line) => appendHostLog("stderr", line, token));
+        child.once("close", () => stderrReader.close());
+    }
     child.once("close", () => {
         if (localSidecarProcess !== child) return;
         localSidecarProcess = null;
@@ -182,6 +210,11 @@ async function launchLocalSidecar(): Promise<void> {
     });
 
     const baseUrl = await waitForHostAddress(child);
+    if (child.stdout) {
+        const stdoutReader = createInterface({ input: child.stdout });
+        stdoutReader.on("line", (line) => appendHostLog("stdout", line, token));
+        child.once("close", () => stdoutReader.close());
+    }
     if (quitting) return;
     if (localSidecarProcess !== child || child.exitCode !== null || child.signalCode !== null) {
         throw new Error("Local host exited during startup.");
@@ -206,6 +239,25 @@ const stopLocalSidecar = (): void => {
     localSidecarProcess?.kill("SIGTERM");
 };
 
+    ipcMain.handle("peonyai:host-logs", () => [...hostLogs]);
+    ipcMain.handle("peonyai:data-directory", () => app.getPath("userData"));
+    ipcMain.handle("peonyai:open-data-directory", async (_event, preferredPath?: string): Promise<boolean> => {
+        let targetDir = app.getPath("userData");
+        if (typeof preferredPath === "string" && preferredPath.trim() && isAbsolute(preferredPath.trim())) {
+            const candidate = preferredPath.trim();
+            try {
+                if (existsSync(candidate)) {
+                    targetDir = statSync(candidate).isDirectory() ? candidate : dirname(candidate);
+                } else if (existsSync(dirname(candidate))) {
+                    targetDir = dirname(candidate);
+                }
+            } catch {
+                // Fall back to userData directory.
+            }
+        }
+        mkdirSync(targetDir, { recursive: true });
+        return (await shell.openPath(targetDir)) === "";
+    });
 const registerIpcHandlers = (): void => {
     ipcMain.handle("peonyai:app-metadata", () => ({
         version: app.getVersion(),

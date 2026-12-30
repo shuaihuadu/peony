@@ -11,23 +11,45 @@ interface ServiceStatus {
     state: ServiceState;
     issue?: ServiceIssue;
     canRestart?: boolean;
+    isPackaged?: boolean;
+    latencyMs?: number;
+    lastCheckedAt?: string;
+    database?: string;
 }
 
 async function checkLocalService(signal: AbortSignal): Promise<ServiceStatus> {
     const bridge = window.peonyai;
     if (!bridge?.getHostConnection) return { state: "browser" };
 
+    const checkedAt = new Date().toISOString();
     let lifecycle: HostLifecycle | undefined;
     try {
         lifecycle = await bridge.getHostLifecycle?.();
-        if (lifecycle?.state === "starting") return { state: "starting" };
+        const isPackaged = lifecycle !== undefined && lifecycle.state !== "external";
+        if (lifecycle?.state === "starting") return { state: "starting", isPackaged, lastCheckedAt: checkedAt };
         if (lifecycle?.state === "failed" || lifecycle?.state === "offline") {
-            return { ...lifecycle, canRestart: true };
+            return { ...lifecycle, canRestart: true, isPackaged, lastCheckedAt: checkedAt };
         }
-        await hostClient.health(AbortSignal.any([signal, AbortSignal.timeout(3_000)]));
-        return { state: "online" };
+        const started = performance.now();
+        const health = await hostClient.health(AbortSignal.any([signal, AbortSignal.timeout(3_000)]));
+        const latencyMs = Math.max(1, Math.round(performance.now() - started));
+        return {
+            state: "online",
+            isPackaged,
+            canRestart: isPackaged,
+            latencyMs,
+            lastCheckedAt: checkedAt,
+            database: health.database,
+        };
     } catch {
-        return { state: "offline", issue: "unreachable", canRestart: lifecycle?.state === "ready" };
+        const isPackaged = lifecycle !== undefined && lifecycle.state !== "external";
+        return {
+            state: "offline",
+            issue: "unreachable",
+            isPackaged,
+            canRestart: lifecycle?.state === "ready",
+            lastCheckedAt: checkedAt,
+        };
     }
 }
 
@@ -52,14 +74,21 @@ export function useLocalService() {
             }
         },
     });
+    const restart = useMutation({
+        mutationFn: async () => {
+            await window.peonyai?.retryHost?.();
+            await check();
+        },
+    });
 
     const status: ServiceStatus = query.data ?? { state: "checking" };
     return {
         ...status,
         checking: manualCheck.isPending,
-        retrying: retry.isPending,
+        retrying: retry.isPending || restart.isPending,
         check: manualCheck.mutate,
         retry: retry.mutate,
+        restart: restart.mutate,
     };
 }
 

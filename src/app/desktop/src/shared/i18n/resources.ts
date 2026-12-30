@@ -213,6 +213,7 @@ export interface UiDictionary {
         navAgents: string;
         navModels: string;
         navSafety: string;
+        navOther: string;
         defaultWorkspaceUnset: string;
         agentSaved: string;
     };
@@ -488,6 +489,7 @@ export const resources: Record<AppLocale, UiDictionary> = {
             navAgents: "智能体",
             navModels: "AI模型",
             navSafety: "文件安全",
+            navOther: "其他",
             defaultWorkspaceUnset: "尚未设置默认工作区",
             agentSaved: "已保存智能体",
         },
@@ -771,6 +773,7 @@ export const resources: Record<AppLocale, UiDictionary> = {
             navAgents: "Agents",
             navModels: "AI Models",
             navSafety: "File Safety",
+            navOther: "Other",
             defaultWorkspaceUnset: "No default workspace set",
             agentSaved: "Agent saved",
         },

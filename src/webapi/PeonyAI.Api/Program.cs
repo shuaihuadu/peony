@@ -12,6 +12,8 @@ builder.Host.UseDefaultServiceProvider(options =>
     options.ValidateOnBuild = true;
 });
 builder.WebHost.ConfigureKestrel(options => options.AddServerHeader = false);
+builder.Services.AddSingleton<HostLogBuffer>();
+builder.Services.AddSingleton<ILoggerProvider>(static sp => sp.GetRequiredService<HostLogBuffer>());
 TelemetryExtensions.AddDevelopmentTelemetry(builder);
 
 string configuredUrl = builder.Configuration["PEONYAI_HOST_URL"]

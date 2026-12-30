@@ -403,6 +403,8 @@ async function readRequestError(response: Response): Promise<HostRequestError> {
 export const hostClient = {
     health: (signal?: AbortSignal) =>
         requestJson<{ status: string; database: string }>("/health", { signal }),
+    getDiagnosticsLogs: () =>
+        requestJson<{ lines: string[] }>("/api/diagnostics/logs"),
 
     listAgents: () => requestJson<AgentsResponse>("/api/agents"),
     getAgentModels: (id: string, refresh = false) =>

@@ -6,6 +6,10 @@ const api = {
     getHostConnection: () => ipcRenderer.invoke("peonyai:host-connection"),
     getHostLifecycle: () => ipcRenderer.invoke("peonyai:host-lifecycle"),
     retryHost: () => ipcRenderer.invoke("peonyai:host-retry"),
+    getHostLogs: (): Promise<string[]> => ipcRenderer.invoke("peonyai:host-logs"),
+    getDataDirectory: (): Promise<string> => ipcRenderer.invoke("peonyai:data-directory"),
+    openDataDirectory: (preferredPath?: string): Promise<boolean> =>
+        ipcRenderer.invoke("peonyai:open-data-directory", preferredPath),
     selectDirectory: (defaultPath?: string) => ipcRenderer.invoke("peonyai:select-directory", defaultPath),
     selectFiles: (options?: { defaultPath?: string; title?: string }): Promise<string[]> =>
         ipcRenderer.invoke("peonyai:select-files", options),
