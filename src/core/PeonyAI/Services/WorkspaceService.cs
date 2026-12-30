@@ -195,12 +195,29 @@ public sealed class WorkspaceService(
     public Task<bool> DeleteFolderAsync(Guid id, CancellationToken cancellationToken = default) =>
         folders.DeleteFolderAsync(id, cancellationToken);
 
+    private static readonly HashSet<string> ignoredBrowseDirectories = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".git",
+        ".hg",
+        ".svn",
+        "node_modules",
+        "bin",
+        "obj",
+        ".vs",
+        ".idea",
+        "dist",
+        "out",
+        "release",
+        "__pycache__",
+        ".venv",
+    };
+
     /// <summary>
-    /// 列出指定文件夹第一层的文件名（不包含子文件夹中的文件）。
+    /// 列出指定文件夹及子目录中的相对路径文件列表（自动跳过常见构建与依赖目录，供对话 `@` 引用使用）。
     /// </summary>
     /// <param name="id">文件夹编号。</param>
     /// <param name="cancellationToken">取消令牌。</param>
-    /// <returns>按名称排序、最多 200 个文件名；文件夹不存在或已被移除时返回 <see langword="null"/>。</returns>
+    /// <returns>按相对路径排序、最多 300 个文件；文件夹不存在或已被移除时返回 <see langword="null"/>。</returns>
     public async Task<IReadOnlyList<string>?> ListFilesAsync(Guid id, CancellationToken cancellationToken = default)
     {
         FolderInfo? folder = await folders.GetFolderAsync(id, cancellationToken).ConfigureAwait(false);
@@ -209,11 +226,49 @@ public sealed class WorkspaceService(
             return null;
         }
 
-        return Directory.EnumerateFiles(folder.Path, "*", SearchOption.TopDirectoryOnly)
-            .Select(static f => Path.GetFileName(f))
-            .OrderBy(static name => name, StringComparer.OrdinalIgnoreCase)
-            .Take(200)
-            .ToList();
+        const int MaxFiles = 300;
+        const int MaxDepth = 4;
+        List<string> results = [];
+        Queue<(string Dir, int Depth)> pending = new();
+        pending.Enqueue((folder.Path, 0));
+
+        while (pending.Count > 0 && results.Count < MaxFiles)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            (string currentDir, int depth) = pending.Dequeue();
+
+            try
+            {
+                foreach (string file in Directory.EnumerateFiles(currentDir, "*", SearchOption.TopDirectoryOnly))
+                {
+                    string relative = Path.GetRelativePath(folder.Path, file).Replace('\\', '/');
+                    results.Add(relative);
+                    if (results.Count >= MaxFiles)
+                    {
+                        break;
+                    }
+                }
+
+                if (depth < MaxDepth && results.Count < MaxFiles)
+                {
+                    foreach (string subDir in Directory.EnumerateDirectories(currentDir, "*", SearchOption.TopDirectoryOnly))
+                    {
+                        string name = Path.GetFileName(subDir);
+                        if (!ignoredBrowseDirectories.Contains(name))
+                        {
+                            pending.Enqueue((subDir, depth + 1));
+                        }
+                    }
+                }
+            }
+            catch (Exception)
+            {
+                // Skip inaccessible subdirectories.
+            }
+        }
+
+        results.Sort(StringComparer.OrdinalIgnoreCase);
+        return results;
     }
 
     /// <summary>

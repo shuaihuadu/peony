@@ -862,7 +862,7 @@ export function HomeView() {
     const handleSend = async () => {
         const trimmed = prompt.trim();
         const directSlash = parseDirectSlashCommand(trimmed);
-        if (directSlash && selectedSkills.length === 0) {
+        if (directSlash) {
             const matchedBuiltin = slashCommands.find(
                 (item) =>
                     item.group === "builtin" &&
