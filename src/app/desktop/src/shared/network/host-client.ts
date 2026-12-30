@@ -92,6 +92,8 @@ export interface AgentAvailability {
 export interface RegisteredAgentStatus {
     descriptor: AgentDescriptor;
     availability: AgentAvailability;
+    customExecutablePath?: string | null;
+    resolvedExecutablePath?: string | null;
 }
 
 export interface UserDefinedAgent {
@@ -413,6 +415,14 @@ export const hostClient = {
         requestJson<AgentInstallResult>(
             `/api/agents/${encodeURIComponent(id)}/install`,
             { method: "POST" },
+        ),
+    setAgentExecutablePath: (id: string, path: string | null) =>
+        requestJson<RegisteredAgentStatus>(
+            `/api/agents/${encodeURIComponent(id)}/executable`,
+            {
+                method: "PUT",
+                body: JSON.stringify({ path }),
+            },
         ),
     getWorkspaceSettings: () =>
         requestJson<WorkspaceSettings>("/api/settings/workspace"),

@@ -118,6 +118,16 @@ public static class PeonyErrors
     public static ErrorDescriptor InvalidScheduleTrigger { get; } = new("schedule.invalid_trigger", ErrorKind.InvalidRequest);
 
     /// <summary>
+    /// 获取该智能体不支持自定义外部 CLI 可执行文件路径的错误。
+    /// </summary>
+    public static ErrorDescriptor AgentExecutableUnsupported { get; } = new("agent.executable_unsupported", ErrorKind.InvalidRequest);
+
+    /// <summary>
+    /// 获取指定的外部 CLI 可执行文件在本机磁盘上不存在或不是绝对路径的错误。
+    /// </summary>
+    public static ErrorDescriptor AgentExecutableNotFound { get; } = new("agent.executable_not_found", ErrorKind.InvalidRequest);
+
+    /// <summary>
     /// 获取服务内部发生意外异常的通用错误。
     /// </summary>
     public static ErrorDescriptor InternalError { get; } = new("common.internal_error", ErrorKind.Internal);

@@ -44,17 +44,26 @@ public sealed class AgentService(
         IReadOnlyList<AgentRegisterStatus> adapters = await registry.GetStatusesAsync(cancellationToken).ConfigureAwait(false);
         IReadOnlyList<UserDefinedAgent> userDefinedAgents = await store.ListUserDefinedAgentsAsync(cancellationToken).ConfigureAwait(false);
         UserDefinedAgent? definition = userDefinedAgents.FirstOrDefault(agent => agent.Id == "peony-agent");
-        return new AgentCatalog(adapters.Select(status => status.Descriptor.Id == "peony" && definition is not null
-            ? status with
-            {
-                Descriptor = status.Descriptor with
+        return new AgentCatalog(adapters.Select(status =>
+        {
+            (string? customPath, string? resolvedPath) = installer.GetExecutablePaths(status.Descriptor.Id);
+            AgentRegisterStatus enriched = status.Descriptor.Id == "peony" && definition is not null
+                ? status with
                 {
-                    DisplayName = definition.Name,
-                    Description = definition.Description,
-                    AccentColor = definition.AccentColor,
-                },
-            }
-            : status).ToArray(), userDefinedAgents);
+                    Descriptor = status.Descriptor with
+                    {
+                        DisplayName = definition.Name,
+                        Description = definition.Description,
+                        AccentColor = definition.AccentColor,
+                    },
+                }
+                : status;
+            return enriched with
+            {
+                CustomExecutablePath = customPath,
+                ResolvedExecutablePath = resolvedPath,
+            };
+        }).ToArray(), userDefinedAgents);
     }
 
     /// <summary>
@@ -181,6 +190,42 @@ public sealed class AgentService(
         }
 
         return result;
+    }
+
+    /// <summary>
+    /// 设置或清除指定外部智能体的自定义本机 CLI 可执行文件路径，并立即刷新可用性与模型目录缓存。
+    /// </summary>
+    /// <param name="id">外部智能体编号。</param>
+    /// <param name="executablePath">可执行文件绝对路径；为空或仅含空白时恢复自动探测。</param>
+    /// <param name="cancellationToken">取消令牌。</param>
+    /// <returns>更新后的智能体注册状态或验证错误。</returns>
+    public async Task<OperationResult<AgentRegisterStatus>> SetExecutablePathAsync(
+        string id,
+        string? executablePath,
+        CancellationToken cancellationToken = default)
+    {
+        OperationResult<(string? CustomPath, string? ResolvedPath)> update = await installer
+            .SetCustomExecutablePathAsync(id, executablePath, cancellationToken)
+            .ConfigureAwait(false);
+        if (update.Error is not null)
+        {
+            return new(null, update.Error);
+        }
+
+        this.InvalidateModelCatalog(id);
+
+        IAgentAdapter? adapter = registry.FindById(id);
+        if (adapter is null)
+        {
+            return new(null, IsMissing: true);
+        }
+
+        AgentAvailability availability = await adapter.CheckAvailabilityAsync(cancellationToken).ConfigureAwait(false);
+        return new(new AgentRegisterStatus(
+            adapter.Descriptor,
+            availability,
+            update.Value.CustomPath,
+            update.Value.ResolvedPath));
     }
 
     private static string NormalizeAgentId(string id) =>

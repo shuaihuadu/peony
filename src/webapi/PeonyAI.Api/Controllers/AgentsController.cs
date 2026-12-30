@@ -24,6 +24,31 @@ public sealed class AgentsController(AgentService service) : ControllerBase
     public async Task<IActionResult> GetModelsAsync(string id, [FromQuery] bool refresh = false, CancellationToken ct = default) =>
         this.Ok(await service.GetModelCatalogAsync(id, refresh, ct).ConfigureAwait(false));
 
+    /// <summary>更新或清除外部智能体自定义可执行文件路径的请求体。</summary>
+    /// <param name="Path">可执行文件绝对路径；为空时恢复自动探测。</param>
+    public sealed record SetAgentExecutablePathRequest(string? Path);
+
+    /// <summary>设置或清除外部智能体的自定义本地 CLI 可执行文件路径。</summary>
+    /// <param name="id">外部智能体标识。</param>
+    /// <param name="request">路径配置请求。</param>
+    /// <param name="ct">取消令牌。</param>
+    /// <returns>更新后的智能体注册状态或验证错误。</returns>
+    [HttpPut("{id}/executable")]
+    public async Task<IActionResult> SetExecutablePathAsync(
+        string id,
+        [FromBody] SetAgentExecutablePathRequest request,
+        CancellationToken ct)
+    {
+        OperationResult<AgentRegisterStatus> result = await service
+            .SetExecutablePathAsync(id, request.Path, ct)
+            .ConfigureAwait(false);
+        return result.Error is not null
+            ? this.ErrorResponse(result.Error)
+            : result.IsMissing
+                ? this.NotFound()
+                : this.Ok(result.Value);
+    }
+
     /// <summary>安装运行时。</summary>
     /// <param name="id">运行时标识。</param>
     /// <param name="ct">取消令牌。</param>

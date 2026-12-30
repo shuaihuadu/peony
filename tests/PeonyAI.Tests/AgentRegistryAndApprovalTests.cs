@@ -536,6 +536,62 @@ public sealed class AgentRegistryAndApprovalTests
         Assert.AreEqual(2, adapter.Calls);
     }
 
+    [TestMethod]
+    public async Task AgentRuntimeInstaller_SupportsCustomExecutablePathsAndExpandedFallbackDirsAsync()
+    {
+        // Arrange
+        IReadOnlyList<string> winDirs = DefaultExecutableLocator.GetFallbackSearchDirectories(isWindows: true, @"C:\Users\alice");
+        IReadOnlyList<string> unixDirs = DefaultExecutableLocator.GetFallbackSearchDirectories(isWindows: false, "/Users/alice");
+
+        string tempFile = Path.Combine(Path.GetTempPath(), $"peony-custom-cli-{Guid.CreateVersion7():N}");
+        await File.WriteAllTextAsync(tempFile, "stub").ConfigureAwait(false);
+        try
+        {
+            DefaultExecutableLocator locator = new();
+            ExternalProcessRunner runner = new(locator);
+            AgentRuntimeInstaller installer = new(processRunner: runner);
+
+            // Act
+            OperationResult<(string? CustomPath, string? ResolvedPath)> missing = await installer
+                .SetCustomExecutablePathAsync("codex", Path.Combine(Path.GetTempPath(), "definitely-missing-cli"))
+                .ConfigureAwait(false);
+            OperationResult<(string? CustomPath, string? ResolvedPath)> unsupported = await installer
+                .SetCustomExecutablePathAsync("peony", tempFile)
+                .ConfigureAwait(false);
+            OperationResult<(string? CustomPath, string? ResolvedPath)> pinned = await installer
+                .SetCustomExecutablePathAsync("codex", tempFile)
+                .ConfigureAwait(false);
+            string resolvedWhilePinned = locator.Resolve("codex");
+            OperationResult<(string? CustomPath, string? ResolvedPath)> cleared = await installer
+                .SetCustomExecutablePathAsync("codex", null)
+                .ConfigureAwait(false);
+
+            // Assert
+            Assert.IsTrue(winDirs.Any(static d => d.Contains("scoop", StringComparison.OrdinalIgnoreCase)));
+            Assert.IsTrue(winDirs.Any(static d => d.Contains(".volta", StringComparison.OrdinalIgnoreCase)));
+            Assert.IsTrue(winDirs.Any(static d => d.Contains(".bun", StringComparison.OrdinalIgnoreCase)));
+            Assert.IsTrue(unixDirs.Any(static d => d.Contains(".volta", StringComparison.OrdinalIgnoreCase)));
+            Assert.IsTrue(unixDirs.Any(static d => d.Contains(".bun", StringComparison.OrdinalIgnoreCase)));
+
+            Assert.AreEqual(PeonyErrors.AgentExecutableNotFound.Code, missing.Error?.Code);
+            Assert.AreEqual(PeonyErrors.AgentExecutableUnsupported.Code, unsupported.Error?.Code);
+            Assert.IsNull(pinned.Error);
+            Assert.AreEqual(tempFile, pinned.Value.CustomPath);
+            Assert.AreEqual(tempFile, pinned.Value.ResolvedPath);
+            Assert.AreEqual(tempFile, resolvedWhilePinned);
+
+            Assert.IsNull(cleared.Error);
+            Assert.IsNull(cleared.Value.CustomPath);
+        }
+        finally
+        {
+            if (File.Exists(tempFile))
+            {
+                File.Delete(tempFile);
+            }
+        }
+    }
+
     private sealed class FlakyRuntimeModelAdapter : IAgentAdapter, IRuntimeModelCatalogProvider
     {
         public int Calls { get; private set; }

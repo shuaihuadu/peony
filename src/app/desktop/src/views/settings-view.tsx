@@ -312,6 +312,45 @@ export function SettingsView({ service }: { service: LocalService }) {
         }
     };
 
+    const handleChooseAgentExecutable = async (
+        agentId: string,
+        displayName: string,
+        currentPath?: string | null,
+    ) => {
+        const picked = await window.peonyai?.selectPath({
+            mode: "file",
+            defaultPath: currentPath ?? undefined,
+            title: `${displayName} — ${copy.settings.selectCliPath}`,
+        });
+        if (!picked) return;
+        try {
+            await hostClient.setAgentExecutablePath(agentId, picked);
+            await queryClient.invalidateQueries({ queryKey: ["agents"] });
+            await queryClient.invalidateQueries({
+                queryKey: ["agent-models", agentId],
+            });
+            showToast(copy.settings.cliPathSaved(displayName));
+        } catch (err) {
+            showToast(err instanceof Error ? err.message : String(err));
+        }
+    };
+
+    const handleResetAgentExecutable = async (
+        agentId: string,
+        displayName: string,
+    ) => {
+        try {
+            await hostClient.setAgentExecutablePath(agentId, null);
+            await queryClient.invalidateQueries({ queryKey: ["agents"] });
+            await queryClient.invalidateQueries({
+                queryKey: ["agent-models", agentId],
+            });
+            showToast(copy.settings.cliPathReset(displayName));
+        } catch (err) {
+            showToast(err instanceof Error ? err.message : String(err));
+        }
+    };
+
     const handleSaveEnvPath = async (
         envId: string,
         envName: string,
@@ -594,48 +633,96 @@ export function SettingsView({ service }: { service: LocalService }) {
                     </div>
                 )}
                 {canInstall && (
-                    <div className="agent-card-footer">
-                        <span className="path-meta">
-                            {isUpToDate
-                                ? copy.settings.latestInstalled(updateInfo?.latestVersion)
-                                : hasUpdate
-                                  ? copy.settings.updateAvailable(updateInfo?.latestVersion)
-                                  : updateInfo?.latestVersion
-                                    ? copy.settings.latestAvailable(updateInfo.latestVersion)
-                                    : agentUpdatesQuery.isFetching
-                                      ? copy.settings.checkingUpdate
-                                      : isAntigravity
-                                        ? copy.settings.agyInstall
-                                        : copy.settings.npmInstall}
-                        </span>
-                        {isUpToDate ? (
-                            <span className="badge badge-added">{copy.settings.upToDate}</span>
-                        ) : (
-                            <button
-                                className={
-                                    !item.availability.isAvailable || hasUpdate
-                                        ? "btn-primary"
-                                        : "btn-secondary"
-                                }
-                                type="button"
-                                disabled={Boolean(installingAgentId)}
-                                onClick={() =>
-                                    void handleInstallAgent(
-                                        item.descriptor.id,
-                                        item.descriptor.displayName,
-                                    )
+                    <>
+                        <div className="agent-card-path">
+                            <span
+                                className="agent-card-path-text"
+                                title={
+                                    item.customExecutablePath ??
+                                    item.resolvedExecutablePath ??
+                                    copy.settings.undetected
                                 }
                             >
-                                {isInstalling
-                                    ? copy.settings.installing
-                                    : !item.availability.isAvailable
-                                      ? copy.settings.installLatest
-                                      : hasUpdate
-                                        ? copy.settings.updateTo(updateInfo?.latestVersion)
-                                        : copy.settings.updateLatest}
-                            </button>
-                        )}
-                    </div>
+                                {`${copy.settings.cliPathLabel}：${
+                                    item.customExecutablePath ??
+                                    item.resolvedExecutablePath ??
+                                    copy.settings.undetected
+                                }`}
+                            </span>
+                            <div className="agent-card-path-actions">
+                                {item.customExecutablePath && (
+                                    <button
+                                        className="agent-card-path-btn"
+                                        type="button"
+                                        onClick={() =>
+                                            void handleResetAgentExecutable(
+                                                item.descriptor.id,
+                                                item.descriptor.displayName,
+                                            )
+                                        }
+                                    >
+                                        {copy.settings.resetCliPath}
+                                    </button>
+                                )}
+                                <button
+                                    className="agent-card-path-btn"
+                                    type="button"
+                                    onClick={() =>
+                                        void handleChooseAgentExecutable(
+                                            item.descriptor.id,
+                                            item.descriptor.displayName,
+                                            item.customExecutablePath ??
+                                                item.resolvedExecutablePath,
+                                        )
+                                    }
+                                >
+                                    {copy.settings.selectCliPath}
+                                </button>
+                            </div>
+                        </div>
+                        <div className="agent-card-footer">
+                            <span className="path-meta">
+                                {isUpToDate
+                                    ? copy.settings.latestInstalled(updateInfo?.latestVersion)
+                                    : hasUpdate
+                                      ? copy.settings.updateAvailable(updateInfo?.latestVersion)
+                                      : updateInfo?.latestVersion
+                                        ? copy.settings.latestAvailable(updateInfo.latestVersion)
+                                        : agentUpdatesQuery.isFetching
+                                          ? copy.settings.checkingUpdate
+                                          : isAntigravity
+                                            ? copy.settings.agyInstall
+                                            : copy.settings.npmInstall}
+                            </span>
+                            {isUpToDate ? (
+                                <span className="badge badge-added">{copy.settings.upToDate}</span>
+                            ) : (
+                                <button
+                                    className={
+                                        !item.availability.isAvailable || hasUpdate
+                                            ? "btn-primary"
+                                            : "btn-secondary"
+                                    }
+                                    type="button"
+                                    disabled={Boolean(installingAgentId)}
+                                    onClick={() =>
+                                        void handleInstallAgent(
+                                            item.descriptor.id,
+                                            item.descriptor.displayName,
+                                        )
+                                    }
+                                >
+                                    {isInstalling
+                                        ? copy.settings.installing
+                                        : !item.availability.isAvailable
+                                          ? copy.settings.installLatest
+                                          : hasUpdate
+                                            ? copy.settings.updateTo(updateInfo?.latestVersion)
+                                            : copy.settings.updateLatest}
+                                </button>
+                            )}
+                        </div>
+                    </>
                 )}
             </article>
         );

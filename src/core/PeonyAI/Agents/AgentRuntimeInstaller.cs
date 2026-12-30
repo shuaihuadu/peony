@@ -46,6 +46,7 @@ public sealed partial class AgentRuntimeInstaller(
         httpClientFactory,
         strategies);
     private readonly ConcurrentDictionary<string, (string Version, DateTimeOffset FetchedAt)> _latestVersionCache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, string> _preferredExecutables = new(StringComparer.OrdinalIgnoreCase);
     private readonly ILogger<AgentRuntimeInstaller> _logger = logger ?? NullLogger<AgentRuntimeInstaller>.Instance;
 
     /// <summary>
@@ -96,6 +97,7 @@ public sealed partial class AgentRuntimeInstaller(
                     && !string.IsNullOrWhiteSpace(pair.Value)
                     && File.Exists(pair.Value))
                 {
+                    this._preferredExecutables[pair.Key.Trim()] = pair.Value.Trim();
                     this._processRunner.ExecutableLocator.RegisterPreferred(pair.Key, pair.Value);
                 }
             }
@@ -313,8 +315,70 @@ public sealed partial class AgentRuntimeInstaller(
         return version;
     }
 
+    /// <summary>
+    /// 查询指定外部智能体已配置的自定义或固定可执行文件路径，以及当前实际解析到的可执行文件路径。
+    /// </summary>
+    /// <param name="agentId">智能体标识。</param>
+    /// <returns>自定义路径与当前实际解析路径；该智能体不对应外部 CLI 命令时均返回 <see langword="null"/>。</returns>
+    public (string? CustomPath, string? ResolvedPath) GetExecutablePaths(string agentId)
+    {
+        if (string.IsNullOrWhiteSpace(agentId)
+            || !this._descriptors.TryGetValue(agentId.Trim(), out IntegratedAgentPackageDescriptor? descriptor)
+            || string.IsNullOrWhiteSpace(descriptor.ExecutableName))
+        {
+            return (null, null);
+        }
+
+        string cliName = descriptor.ExecutableName;
+        string? custom = this._preferredExecutables.TryGetValue(cliName, out string? pinned) && File.Exists(pinned)
+            ? pinned
+            : null;
+        string resolved = this._processRunner.ExecutableLocator.Resolve(cliName);
+        string? resolvedPath = Path.IsPathRooted(resolved) && File.Exists(resolved)
+            ? resolved
+            : null;
+        return (custom, resolvedPath);
+    }
+
+    /// <summary>
+    /// 为指定外部智能体设置或清除自定义的本地 CLI 可执行文件路径，并同步持久化到应用设置。
+    /// </summary>
+    /// <param name="agentId">智能体标识。</param>
+    /// <param name="executablePath">可执行文件的绝对路径；为空或仅含空白时恢复自动探测。</param>
+    /// <param name="cancellationToken">取消令牌。</param>
+    /// <returns>操作结果（成功时包含更新后的自定义路径与实际解析路径）。</returns>
+    public async Task<OperationResult<(string? CustomPath, string? ResolvedPath)>> SetCustomExecutablePathAsync(
+        string agentId,
+        string? executablePath,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(agentId)
+            || !this._descriptors.TryGetValue(agentId.Trim(), out IntegratedAgentPackageDescriptor? descriptor)
+            || string.IsNullOrWhiteSpace(descriptor.ExecutableName))
+        {
+            return new(default, PeonyErrors.AgentExecutableUnsupported);
+        }
+
+        string cliName = descriptor.ExecutableName;
+        if (string.IsNullOrWhiteSpace(executablePath))
+        {
+            await this.ClearPreferredExecutableAsync(cliName, cancellationToken).ConfigureAwait(false);
+            return new(this.GetExecutablePaths(agentId));
+        }
+
+        string trimmed = executablePath.Trim();
+        if (!Path.IsPathRooted(trimmed) || !File.Exists(trimmed))
+        {
+            return new(default, PeonyErrors.AgentExecutableNotFound);
+        }
+
+        await this.PinPreferredExecutableAsync(cliName, trimmed, cancellationToken).ConfigureAwait(false);
+        return new(this.GetExecutablePaths(agentId));
+    }
+
     private async Task PinPreferredExecutableAsync(string cliName, string foundPath, CancellationToken cancellationToken)
     {
+        this._preferredExecutables[cliName] = foundPath;
         this._processRunner.ExecutableLocator.RegisterPreferred(cliName, foundPath);
 
         if (store is null)
@@ -322,30 +386,61 @@ public sealed partial class AgentRuntimeInstaller(
             return;
         }
 
-        Dictionary<string, string> saved = new(StringComparer.OrdinalIgnoreCase);
-        string? raw = await store.GetSettingAsync(PreferredExecutablesSettingsKey, cancellationToken).ConfigureAwait(false);
-        if (!string.IsNullOrWhiteSpace(raw))
-        {
-            try
-            {
-                Dictionary<string, string>? existing = JsonSerializer.Deserialize<Dictionary<string, string>>(raw, JsonDefaults.Web);
-                if (existing is not null)
-                {
-                    foreach (KeyValuePair<string, string> pair in existing)
-                    {
-                        saved[pair.Key] = pair.Value;
-                    }
-                }
-            }
-            catch (JsonException)
-            {
-                // Overwrite corrupted JSON.
-            }
-        }
-
+        Dictionary<string, string> saved = await this.ReadPreferredExecutablesMapAsync(cancellationToken).ConfigureAwait(false);
         saved[cliName] = foundPath;
         string serialized = JsonSerializer.Serialize(saved, JsonDefaults.Web);
         await store.SetSettingAsync(PreferredExecutablesSettingsKey, serialized, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task ClearPreferredExecutableAsync(string cliName, CancellationToken cancellationToken)
+    {
+        this._preferredExecutables.TryRemove(cliName, out _);
+        this._processRunner.ExecutableLocator.ClearPreferred(cliName);
+
+        if (store is null)
+        {
+            return;
+        }
+
+        Dictionary<string, string> saved = await this.ReadPreferredExecutablesMapAsync(cancellationToken).ConfigureAwait(false);
+        if (saved.Remove(cliName))
+        {
+            string serialized = JsonSerializer.Serialize(saved, JsonDefaults.Web);
+            await store.SetSettingAsync(PreferredExecutablesSettingsKey, serialized, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    private async Task<Dictionary<string, string>> ReadPreferredExecutablesMapAsync(CancellationToken cancellationToken)
+    {
+        Dictionary<string, string> saved = new(StringComparer.OrdinalIgnoreCase);
+        if (store is null)
+        {
+            return saved;
+        }
+
+        string? raw = await store.GetSettingAsync(PreferredExecutablesSettingsKey, cancellationToken).ConfigureAwait(false);
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return saved;
+        }
+
+        try
+        {
+            Dictionary<string, string>? existing = JsonSerializer.Deserialize<Dictionary<string, string>>(raw, JsonDefaults.Web);
+            if (existing is not null)
+            {
+                foreach (KeyValuePair<string, string> pair in existing)
+                {
+                    saved[pair.Key] = pair.Value;
+                }
+            }
+        }
+        catch (JsonException)
+        {
+            // Overwrite corrupted JSON.
+        }
+
+        return saved;
     }
 
     private static Dictionary<string, IntegratedAgentPackageDescriptor> BuildDescriptorMap(
