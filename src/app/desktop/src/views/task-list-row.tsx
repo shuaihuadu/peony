@@ -92,7 +92,7 @@ export function TaskListRow({ task, active, agentId, agentName, agentColor, fold
                     {pinned && <Pin size={13} className="task-pin-icon" aria-label={text.home.unpinTask} />}
                 </div>
                 <div className="task-row-sub">
-                    <span className="task-agent-tag">
+                    <span className="task-agent-tag" title={agentName}>
                         <AgentIcon
                             agentId={agentId}
                             displayName={agentName}
@@ -100,9 +100,13 @@ export function TaskListRow({ task, active, agentId, agentName, agentColor, fold
                             size={15}
                             decorative
                         />
-                        <span>{agentName}</span>
+                        <span className="task-agent-tag-name">{agentName}</span>
                     </span>
-                    <span className="task-folder-name">{folderName}</span>
+                    {folderName && (
+                        <span className="task-folder-name" title={folderName}>
+                            {folderName}
+                        </span>
+                    )}
                 </div>
             </button>
             <button type="button" className="icon-btn task-row-actions" ref={trigger} popoverTarget={menuId}

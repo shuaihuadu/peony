@@ -408,6 +408,8 @@ textarea {
     color: var(--text);
 }
 .sidebar-agent-filter {
+    width: 100%;
+    min-width: 0;
     height: 26px;
     padding: 0 8px;
     border-radius: 7px;
@@ -416,6 +418,8 @@ textarea {
     color: var(--text-secondary);
     font-size: 11.5px;
     outline: none;
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
 .sidebar-agent-filter:focus {
     border-color: var(--accent);
@@ -517,6 +521,7 @@ textarea {
     font-weight: 500;
 }
 .task-row-sub {
+    width: 100%;
     padding-left: 14px;
     display: flex;
     align-items: center;
@@ -526,7 +531,9 @@ textarea {
     min-width: 0;
 }
 .task-agent-tag {
-    flex-shrink: 0;
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 100%;
     padding: 1px 6px 1px 3px;
     border-radius: 5px;
     background: var(--bg-soft);
@@ -536,12 +543,26 @@ textarea {
     display: inline-flex;
     align-items: center;
     gap: 5px;
+    overflow: hidden;
+}
+.task-agent-tag:has(+ .task-folder-name) {
+    max-width: 65%;
+}
+.task-agent-tag > :first-child {
+    flex-shrink: 0;
+}
+.task-agent-tag-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 .task-row.active .task-agent-tag {
     background: var(--accent-soft);
     color: var(--accent);
 }
 .task-folder-name {
+    flex: 1 1 0;
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
