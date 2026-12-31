@@ -16,6 +16,7 @@ public static class CodexServiceCollectionExtensions
     {
         ArgumentNullException.ThrowIfNull(services);
         services.AddSingleton<IAgentAdapter, CodexAgentAdapter>();
+        services.AddSingleton(new IntegratedAgentPackageDescriptor("codex", "npm", "@openai/codex@latest", "codex"));
         return services;
     }
 }

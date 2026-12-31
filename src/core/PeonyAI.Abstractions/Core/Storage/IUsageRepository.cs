@@ -21,4 +21,19 @@ public interface IUsageRepository
     /// <param name="cancellationToken">取消令牌。</param>
     /// <returns>聚合后的用量汇总。</returns>
     Task<UsageSummary> GetSummaryAsync(int? days = null, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// 查询指定天数或自定义起止时间范围（左闭右开）内的 Token 用量汇总。
+    /// </summary>
+    /// <param name="days">最近天数；当提供 <paramref name="from"/> 或 <paramref name="toExclusive"/> 时以自定义范围为准。</param>
+    /// <param name="from">可选的起始时间（包含，UTC）。</param>
+    /// <param name="toExclusive">可选的结束时间上界（不包含，UTC）。</param>
+    /// <param name="cancellationToken">取消令牌。</param>
+    /// <returns>聚合后的用量汇总。</returns>
+    Task<UsageSummary> GetSummaryAsync(
+        int? days,
+        DateTimeOffset? from,
+        DateTimeOffset? toExclusive,
+        CancellationToken cancellationToken = default) =>
+        this.GetSummaryAsync(days, cancellationToken);
 }

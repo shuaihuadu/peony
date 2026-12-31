@@ -68,6 +68,38 @@ public sealed class BuiltInToolsAndSearchTests
     }
 
     [TestMethod]
+    public async Task BuiltInToolRegistry_PersistsDisabledToolsAcrossRestartsAsync()
+    {
+        var store = new InMemoryAppSettingsStore();
+        var provider = new WebFetchBuiltInToolProvider(new StubHttpClientFactory());
+
+        var firstRegistry = new BuiltInToolRegistry([provider], store);
+        BuiltInToolDescriptor? updated = await firstRegistry.SetEnabledAsync(provider.Descriptor.Id, false).ConfigureAwait(false);
+        Assert.IsNotNull(updated);
+        Assert.IsFalse(updated.Enabled);
+
+        // Simulate process restart with a fresh registry backed by the same IAppSettingsStore.
+        var restartedRegistry = new BuiltInToolRegistry([provider], store);
+        IReadOnlyList<BuiltInToolDescriptor> loaded = await restartedRegistry.ListToolsAsync().ConfigureAwait(false);
+        Assert.HasCount(1, loaded);
+        Assert.IsFalse(loaded[0].Enabled);
+    }
+
+    [TestMethod]
+    public void ModelProviderCatalogProvider_MatchesRegisteredEndpointRules()
+    {
+        ModelProviderCatalog catalog = ModelProviderCatalogProvider.GetCatalog();
+        Assert.HasCount(ModelEndpointRuleRegistry.DefaultRules.Count, catalog.Endpoints);
+        foreach (IModelEndpointRule rule in ModelEndpointRuleRegistry.DefaultRules)
+        {
+            ModelProviderEndpointDescriptor? matched = catalog.Endpoints.FirstOrDefault(e => e.EndpointType == rule.EndpointType);
+            Assert.IsNotNull(matched);
+            Assert.AreEqual(rule.Descriptor.DefaultAuthenticationMethod, matched.DefaultAuthenticationMethod);
+            Assert.AreEqual(rule.Descriptor.RequiresEndpointUrl, matched.RequiresEndpointUrl);
+        }
+    }
+
+    [TestMethod]
     public void CodexAgentAdapter_MergeConfiguredModel_InjectsAndPrioritizesCustomModel()
     {
         IReadOnlyList<AgentRuntimeModelInfo> rpcModels =
@@ -126,5 +158,19 @@ public sealed class BuiltInToolsAndSearchTests
     private sealed class StubHttpClientFactory : IHttpClientFactory
     {
         public HttpClient CreateClient(string name) => new();
+    }
+
+    private sealed class InMemoryAppSettingsStore : IAppSettingsStore
+    {
+        private readonly Dictionary<string, string> _values = new(StringComparer.Ordinal);
+
+        public Task<string?> GetSettingAsync(string key, CancellationToken cancellationToken = default) =>
+            Task.FromResult(this._values.TryGetValue(key, out string? value) ? value : null);
+
+        public Task SetSettingAsync(string key, string valueJson, CancellationToken cancellationToken = default)
+        {
+            this._values[key] = valueJson;
+            return Task.CompletedTask;
+        }
     }
 }

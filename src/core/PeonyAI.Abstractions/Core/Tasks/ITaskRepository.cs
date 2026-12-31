@@ -24,6 +24,25 @@ public interface ITaskRepository
     Task<PagedResult<TaskRecord>> ListTaskPageAsync(int pageNumber, int pageSize, CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// 按可选关键词、智能体标识和工作目录筛选并分页读取对话任务。
+    /// </summary>
+    /// <param name="pageNumber">当前页码，从 1 开始。</param>
+    /// <param name="pageSize">每页最多显示的条数。</param>
+    /// <param name="query">可选的标题关键词（不区分大小写）。</param>
+    /// <param name="agentId">可选的智能体标识筛选。</param>
+    /// <param name="folderId">可选的工作目录标识筛选。</param>
+    /// <param name="cancellationToken">取消令牌。</param>
+    /// <returns>包含当前页数据和总数的分页结果。</returns>
+    Task<PagedResult<TaskRecord>> ListTaskPageAsync(
+        int pageNumber,
+        int pageSize,
+        string? query,
+        string? agentId = null,
+        Guid? folderId = null,
+        CancellationToken cancellationToken = default) =>
+        this.ListTaskPageAsync(pageNumber, pageSize, cancellationToken);
+
+    /// <summary>
     /// 按编号查询单条对话任务记录。
     /// </summary>
     /// <param name="taskId">任务编号。</param>

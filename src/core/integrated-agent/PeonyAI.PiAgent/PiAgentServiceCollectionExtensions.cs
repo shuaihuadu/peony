@@ -16,6 +16,7 @@ public static class PiAgentServiceCollectionExtensions
     {
         ArgumentNullException.ThrowIfNull(services);
         services.AddSingleton<IAgentAdapter, PiAgentAdapter>();
+        services.AddSingleton(new IntegratedAgentPackageDescriptor("pi-agent", "npm", "@mariozechner/pi-coding-agent@latest", "pi"));
         return services;
     }
 }

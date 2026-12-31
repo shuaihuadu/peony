@@ -21,7 +21,7 @@ public sealed class TaskExecutionCoordinator(
     IUsageRepository? usageRepository = null)
 {
     private readonly ConcurrentDictionary<Guid, ActiveRun> _runningTasks = new();
-    private readonly ConcurrentDictionary<Guid, TaskEventDispatch> _dispatchByTask = new();
+    private readonly TaskEventBroadcaster _broadcaster = new(events);
     private readonly SemaphoreSlim[] _mutationGates = Enumerable.Range(0, 64).Select(static _ => new SemaphoreSlim(1, 1)).ToArray();
 
     /// <summary>
@@ -259,16 +259,7 @@ public sealed class TaskExecutionCoordinator(
         public void Dispose() => gate.Release();
     }
 
-    internal void CloseSubscriptions(Guid taskId)
-    {
-        if (this._dispatchByTask.TryRemove(taskId, out TaskEventDispatch? dispatch))
-        {
-            foreach (Channel<TaskEventRecord> channel in dispatch.Subscribers.Values)
-            {
-                channel.Writer.TryComplete();
-            }
-        }
-    }
+    internal void CloseSubscriptions(Guid taskId) => this._broadcaster.CloseSubscriptions(taskId);
 
     /// <summary>
     /// 取消正在运行中的指定任务。
@@ -306,8 +297,7 @@ public sealed class TaskExecutionCoordinator(
                     yield break;
                 }
 
-                taskSubscribers = this.GetDispatch(taskId).Subscribers;
-                taskSubscribers[subscriptionId] = channel;
+                taskSubscribers = this._broadcaster.RegisterSubscriber(taskId, subscriptionId, channel);
                 history = await events.ListTaskEventsAsync(taskId, afterSeq, cancellationToken).ConfigureAwait(false);
                 if (!this._runningTasks.ContainsKey(taskId))
                 {
@@ -589,31 +579,8 @@ public sealed class TaskExecutionCoordinator(
         return this.PublishEventAsync(taskId, eventType, payload, cancellationToken);
     }
 
-    internal async Task PublishEventAsync(Guid taskId, string eventType, string payload, CancellationToken cancellationToken)
-    {
-        TaskEventDispatch dispatch = this.GetDispatch(taskId);
-        await dispatch.WriteGate.WaitAsync(cancellationToken).ConfigureAwait(false);
-        try
-        {
-            TaskEventRecord record = await events.AppendTaskEventAsync(taskId, eventType, payload, cancellationToken).ConfigureAwait(false);
-            foreach (Channel<TaskEventRecord> channel in dispatch.Subscribers.Values)
-            {
-                channel.Writer.TryWrite(record);
-            }
-        }
-        finally
-        {
-            dispatch.WriteGate.Release();
-        }
-    }
-
-    private TaskEventDispatch GetDispatch(Guid taskId) => this._dispatchByTask.GetOrAdd(taskId, static _ => new TaskEventDispatch());
-
-    private sealed class TaskEventDispatch
-    {
-        internal ConcurrentDictionary<Guid, Channel<TaskEventRecord>> Subscribers { get; } = new();
-        internal SemaphoreSlim WriteGate { get; } = new(1);
-    }
+    internal Task PublishEventAsync(Guid taskId, string eventType, string payload, CancellationToken cancellationToken) =>
+        this._broadcaster.PublishAsync(taskId, eventType, payload, cancellationToken);
 
     private sealed class ActiveRun(bool isRegeneration, CancellationToken cancellationToken = default) : IDisposable
     {

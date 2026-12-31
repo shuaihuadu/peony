@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { keepPreviousData, skipToken, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowUp, BotPlus, ChevronLeft, ChevronRight, Copy, Download, Plus, Search, Square, X } from "lucide-react";
+import { ArrowUp, BotPlus, Copy, Download, Plus, Square } from "lucide-react";
 import { AgentIcon } from "../components/agent-icon";
 import { ResponseMarkdown } from "../components/response-markdown";
 import { AnimatedLogo } from "../components/ui/animated-logo";
@@ -12,6 +12,7 @@ import {
     sanitizeFileName,
     saveTextWithFallback,
 } from "./export-helpers";
+import { TaskSidebar } from "./task-sidebar";
 import {
     hostClient,
     HostRequestError,
@@ -62,7 +63,6 @@ import {
 } from "./mention-items";
 import { MentionPopover } from "./mention-popover";
 import { SlashCommandPopover } from "./slash-command-popover";
-import { TaskListRow } from "./task-list-row";
 
 const taskPageSize = 20;
 
@@ -1164,203 +1164,73 @@ export function HomeView() {
 
     return (
         <div className={homeClasses}>
-            <aside className="task-sidebar">
-                <div className="sidebar-header">
-                    <span className="sidebar-title">{t.home.title}</span>
-                    <button
-                        className="icon-btn"
-                        type="button"
-                        title={t.home.title}
-                        onClick={() => setTaskSidebarCollapsed(true)}
-                    >
-                        <svg
-                            width="16"
-                            height="16"
-                            viewBox="0 0 24 24"
-                            fill="none"
-                            stroke="currentColor"
-                            strokeWidth="1.8"
-                        >
-                            <rect x="3" y="4" width="18" height="16" rx="3" />
-                            <line x1="9" y1="4" x2="9" y2="20" />
-                        </svg>
-                    </button>
-                </div>
-
-                <div className="sidebar-primary-action">
-                    <button
-                        className="new-task-btn"
-                        type="button"
-                        onClick={() => {
+            <TaskSidebar
+                text={t}
+                tasks={tasks}
+                folders={folders}
+                allAgents={allAgents}
+                activeTaskId={activeTask?.id}
+                taskPage={taskPage}
+                taskPageNumber={taskPageNumber}
+                taskSearchQuery={taskSearchQuery}
+                taskAgentFilter={taskAgentFilter}
+                isPending={tasksQuery.isPending}
+                isFetching={tasksQuery.isFetching}
+                isPlaceholderData={tasksQuery.isPlaceholderData}
+                isError={tasksQuery.isError}
+                taskListRef={taskListRef}
+                onCollapse={() => setTaskSidebarCollapsed(true)}
+                onNewTask={() => {
+                    setSelectedTaskId(null);
+                    setDraftFolderId(undefined);
+                    setDrawerOpen(false);
+                    setAttachedFiles([]);
+                    setImagePreviews({});
+                    setSelectedSkills([]);
+                }}
+                onSearchChange={(q) => {
+                    setTaskSearchQuery(q);
+                    setTaskPageNumber(1);
+                }}
+                onAgentFilterChange={(agentId) => {
+                    setTaskAgentFilter(agentId);
+                    setTaskPageNumber(1);
+                }}
+                onSelectTask={(task) => {
+                    if (task.id !== selectedTaskId) setAttachedFiles([]);
+                    setSelectedTaskId(task.id);
+                }}
+                onTaskUpdated={async (task, action) => {
+                    if (action === "delete") {
+                        if (useAppStore.getState().selectedTaskId === task.id) {
                             setSelectedTaskId(null);
                             setDraftFolderId(undefined);
-                            setDrawerOpen(false);
+                            setPrompt("");
                             setAttachedFiles([]);
-                            setImagePreviews({});
-                            setSelectedSkills([]);
-                        }}
-                    >
-                        <span className="new-task-left">
-                            <span>{t.home.newTask}</span>
-                        </span>
-                        <Plus size={15} aria-hidden="true" />
-                    </button>
-                </div>
-
-                <div className="sidebar-search-bar">
-                    <div className="sidebar-search-input-wrap">
-                        <Search size={13} aria-hidden="true" />
-                        <input
-                            type="search"
-                            className="sidebar-search-input"
-                            value={taskSearchQuery}
-                            placeholder={t.home.searchTasksPlaceholder}
-                            aria-label={t.home.searchTasksPlaceholder}
-                            onChange={(e) => {
-                                setTaskSearchQuery(e.target.value);
-                                setTaskPageNumber(1);
-                            }}
-                        />
-                        {taskSearchQuery && (
-                            <button
-                                type="button"
-                                className="sidebar-search-clear"
-                                aria-label={t.common.remove}
-                                onClick={() => {
-                                    setTaskSearchQuery("");
-                                    setTaskPageNumber(1);
-                                }}
-                            >
-                                <X size={12} aria-hidden="true" />
-                            </button>
-                        )}
-                    </div>
-                    {allAgents.length > 1 && (
-                        <select
-                            className="sidebar-agent-filter"
-                            value={taskAgentFilter}
-                            aria-label={t.home.allAgentsFilter}
-                            onChange={(e) => {
-                                setTaskAgentFilter(e.target.value);
-                                setTaskPageNumber(1);
-                            }}
-                        >
-                            <option value="">{t.home.allAgentsFilter}</option>
-                            {allAgents.map((agent) => (
-                                <option key={agent.id} value={agent.id}>
-                                    {agent.name}
-                                </option>
-                            ))}
-                        </select>
-                    )}
-                </div>
-
-                <div className="task-nav" ref={taskListRef} aria-busy={tasksQuery.isPending || tasksQuery.isFetching && tasksQuery.isPlaceholderData}>
-                    {tasks.length === 0 ? (
-                        tasksQuery.isPending ? <Loading label={t.home.tasksLoading} size="sm" layout="inline" /> : (
-                            <div className="empty-drawer" role="status">
-                                {tasksQuery.isError
-                                    ? t.home.tasksUnavailable
-                                    : taskSearchQuery.trim() || taskAgentFilter
-                                      ? t.home.noMatchingTasks
-                                      : t.home.emptyTasks}
-                            </div>
-                        )
-                    ) : (
-                        <div className="task-group">
-                            <div className="task-group-label">
-                                {t.home.today}
-                            </div>
-                            {tasks.map((task) => {
-                                const folder = folders.find(
-                                    (f) => f.id === task.folderId,
-                                );
-                                const normalizedTaskAgentId =
-                                    task.agentId === "peony"
-                                        ? "peony-agent"
-                                        : task.agentId;
-                                const agent = allAgents.find(
-                                    (a) => a.id === normalizedTaskAgentId,
-                                );
-                                return (
-                                    <TaskListRow
-                                        key={task.id}
-                                        task={task}
-                                        active={activeTask?.id === task.id}
-                                        agentId={normalizedTaskAgentId}
-                                        agentName={agent?.name ?? task.agentId}
-                                        agentColor={agent?.color ?? "var(--accent)"}
-                                        folderName={folder?.name ?? ""}
-                                        running={["running", "approval", "queued"].includes(task.status)}
-                                        text={t}
-                                        onSelect={() => {
-                                            if (task.id !== selectedTaskId) setAttachedFiles([]);
-                                            setSelectedTaskId(task.id);
-                                        }}
-                                        onUpdated={async (action) => {
-                                            if (action === "delete") {
-                                                if (useAppStore.getState().selectedTaskId === task.id) {
-                                                    setSelectedTaskId(null);
-                                                    setDraftFolderId(undefined);
-                                                    setPrompt("");
-                                                    setAttachedFiles([]);
-                                                    setDrawerOpen(false);
-                                                }
-                                                queryClient.removeQueries({ queryKey: ["tasks", "detail", task.id] });
-                                                setEventsByTask((current) => Object.fromEntries(Object.entries(current).filter(([id]) => id !== task.id)));
-                                            }
-                                            if (action === "pin") {
-                                                setTaskPageNumber(1);
-                                                taskListRef.current?.scrollTo(0, 0);
-                                            }
-                                            await queryClient.invalidateQueries({ queryKey: ["tasks"] });
-                                            if (action === "delete") {
-                                                setTaskPageNumber((current) => {
-                                                    const page = queryClient.getQueryData<typeof taskPage>(["tasks", "page", current]);
-                                                    return page ? Math.min(current, Math.max(1, page.totalPages)) : current;
-                                                });
-                                            }
-                                        }}
-                                    />
-                                );
-                            })}
-                        </div>
-                    )}
-                </div>
-                {(taskPageNumber > 1 || (taskPage?.totalPages ?? 0) > 1) && (
-                    <nav className="task-pagination" aria-label={t.home.taskPagination}>
-                        <button
-                            className="icon-btn"
-                            type="button"
-                            aria-label={t.home.previousTaskPage}
-                            title={t.home.previousTaskPage}
-                            disabled={taskPageNumber === 1 || tasksQuery.isPlaceholderData}
-                            onClick={() => {
-                                setTaskPageNumber(taskPageNumber - 1);
-                                taskListRef.current?.scrollTo(0, 0);
-                            }}
-                        >
-                            <ChevronLeft size={16} aria-hidden="true" />
-                        </button>
-                        <span aria-live="polite">
-                            {taskPage && t.home.taskPageLabel(taskPage.pageNumber, taskPage.totalPages)}
-                        </span>
-                        <button
-                            className="icon-btn"
-                            type="button"
-                            aria-label={t.home.nextTaskPage}
-                            title={t.home.nextTaskPage}
-                            disabled={taskPageNumber >= (taskPage?.totalPages ?? 0) || tasksQuery.isPlaceholderData}
-                            onClick={() => {
-                                setTaskPageNumber(taskPageNumber + 1);
-                                taskListRef.current?.scrollTo(0, 0);
-                            }}
-                        >
-                            <ChevronRight size={16} aria-hidden="true" />
-                        </button>
-                    </nav>
-                )}
-            </aside>
+                            setDrawerOpen(false);
+                        }
+                        queryClient.removeQueries({ queryKey: ["tasks", "detail", task.id] });
+                        setEventsByTask((current) =>
+                            Object.fromEntries(Object.entries(current).filter(([id]) => id !== task.id)),
+                        );
+                    }
+                    if (action === "pin") {
+                        setTaskPageNumber(1);
+                        taskListRef.current?.scrollTo(0, 0);
+                    }
+                    await queryClient.invalidateQueries({ queryKey: ["tasks"] });
+                    if (action === "delete") {
+                        setTaskPageNumber((current) => {
+                            const page = queryClient.getQueryData<typeof taskPage>(["tasks", "page", current]);
+                            return page ? Math.min(current, Math.max(1, page.totalPages)) : current;
+                        });
+                    }
+                }}
+                onPageChange={(page) => {
+                    setTaskPageNumber(page);
+                    taskListRef.current?.scrollTo(0, 0);
+                }}
+            />
 
             <main className="stage">
                 <header className="stage-header">

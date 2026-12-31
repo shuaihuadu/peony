@@ -146,6 +146,14 @@ public sealed class TokenUsageTests
             UsageSummary today = await usageRepo.GetSummaryAsync(days: 1).ConfigureAwait(false);
             Assert.AreEqual(1, today.RunCount);
             Assert.AreEqual(1300L, today.TotalTokens);
+
+            UsageSummary customRange = await usageRepo.GetSummaryAsync(
+                days: null,
+                from: now.AddDays(-5),
+                toExclusive: now.AddDays(-1)).ConfigureAwait(false);
+            Assert.AreEqual(1, customRange.RunCount);
+            Assert.AreEqual(2500L, customRange.TotalTokens);
+            Assert.AreEqual("copilot-cli", customRange.ByAgent[0].Key);
         }
         finally
         {

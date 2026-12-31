@@ -16,6 +16,10 @@ const usageCopy = {
         range7d: "近 7 天",
         range30d: "近 30 天",
         rangeAll: "全部",
+        rangeCustom: "自定义",
+        fromDate: "开始日期",
+        toDate: "结束日期",
+        invalidRange: "开始日期不能晚于结束日期。",
         exportCsv: "导出 CSV",
         exportSuccess: "已导出 Token 用量 CSV",
         exportFailed: "导出 CSV 失败",
@@ -30,6 +34,7 @@ const usageCopy = {
         byAgent: "按智能体",
         byModel: "按模型",
         empty: "当前时间范围内暂无 Token 用量记录。",
+        loadFailed: "无法加载 Token 用量数据，请确认本地后端服务已更新并正常运行。",
         defaultModel: "默认模型",
         runSuffix: (n: number) => `${n} 轮`,
     },
@@ -40,6 +45,10 @@ const usageCopy = {
         range7d: "7 days",
         range30d: "30 days",
         rangeAll: "All time",
+        rangeCustom: "Custom",
+        fromDate: "Start date",
+        toDate: "End date",
+        invalidRange: "Start date must be on or before end date.",
         exportCsv: "Export CSV",
         exportSuccess: "Token usage exported to CSV",
         exportFailed: "Failed to export CSV",
@@ -54,12 +63,20 @@ const usageCopy = {
         byAgent: "By agent",
         byModel: "By model",
         empty: "No token usage recorded for this time range yet.",
+        loadFailed: "Could not load token usage data. Make sure the local host service is up to date and running.",
         defaultModel: "Default model",
         runSuffix: (n: number) => `${n} runs`,
     },
 } as const;
 
-type UsageWindow = 1 | 7 | 30 | null;
+type UsageWindow = 1 | 7 | 30 | null | "custom";
+
+function formatLocalDateInput(date: Date): string {
+    const year = date.getFullYear();
+    const month = String(date.getMonth() + 1).padStart(2, "0");
+    const day = String(date.getDate()).padStart(2, "0");
+    return `${year}-${month}-${day}`;
+}
 
 interface UsageStatsCardProps {
     locale: AppLocale;
@@ -69,12 +86,34 @@ interface UsageStatsCardProps {
 
 export function UsageStatsCard({ locale, adapters, showToast }: UsageStatsCardProps) {
     const text = usageCopy[locale];
-    const [days, setDays] = useState<UsageWindow>(30);
+    const [windowMode, setWindowMode] = useState<UsageWindow>(30);
+    const [customFrom, setCustomFrom] = useState<string>(() => {
+        const d = new Date();
+        d.setDate(d.getDate() - 6);
+        return formatLocalDateInput(d);
+    });
+    const [customTo, setCustomTo] = useState<string>(() =>
+        formatLocalDateInput(new Date()),
+    );
     const fmt = new Intl.NumberFormat(locale);
 
+    const isCustom = windowMode === "custom";
+    const isCustomRangeValid =
+        !isCustom ||
+        (Boolean(customFrom) && Boolean(customTo) && customFrom <= customTo);
+
     const summaryQuery = useQuery({
-        queryKey: ["usage-summary", days],
-        queryFn: () => hostClient.getUsageSummary(days),
+        queryKey: isCustom
+            ? ["usage-summary", "custom", customFrom, customTo]
+            : ["usage-summary", windowMode],
+        queryFn: () =>
+            isCustom
+                ? hostClient.getUsageSummary(null, {
+                      from: customFrom,
+                      to: customTo,
+                  })
+                : hostClient.getUsageSummary(windowMode),
+        enabled: isCustomRangeValid,
         staleTime: 15_000,
     });
 
@@ -88,6 +127,7 @@ export function UsageStatsCard({ locale, adapters, showToast }: UsageStatsCardPr
         { value: 7, label: text.range7d },
         { value: 30, label: text.range30d },
         { value: null, label: text.rangeAll },
+        { value: "custom", label: text.rangeCustom },
     ];
 
     const dailyPoints = summary?.daily ?? [];
@@ -107,11 +147,16 @@ export function UsageStatsCard({ locale, adapters, showToast }: UsageStatsCardPr
     const handleExportCsv = async () => {
         if (!summary || summary.runCount === 0) return;
         try {
-            const csv = formatUsageCsv(summary, agentNames);
-            const rangeTag = days === null ? "all" : `${days}d`;
-            const today = new Date().toISOString().slice(0, 10);
+            const rangeLabel = isCustom
+                ? `${customFrom}..${customTo}`
+                : undefined;
+            const csv = formatUsageCsv(summary, agentNames, rangeLabel);
+            const today = formatLocalDateInput(new Date());
+            const fileName = isCustom
+                ? `peony-token-usage-${customFrom}_to_${customTo}.csv`
+                : `peony-token-usage-${windowMode === null ? "all" : `${windowMode}d`}-${today}.csv`;
             const saved = await saveTextWithFallback({
-                defaultFileName: `peony-token-usage-${rangeTag}-${today}.csv`,
+                defaultFileName: fileName,
                 content: csv,
                 title: text.exportCsv,
                 mimeType: "text/csv;charset=utf-8",
@@ -139,15 +184,15 @@ export function UsageStatsCard({ locale, adapters, showToast }: UsageStatsCardPr
                                 key={String(r.value)}
                                 type="button"
                                 role="tab"
-                                aria-selected={days === r.value}
-                                className={`usage-range-tab ${days === r.value ? "active" : ""}`}
-                                onClick={() => setDays(r.value)}
+                                aria-selected={windowMode === r.value}
+                                className={`usage-range-tab ${windowMode === r.value ? "active" : ""}`}
+                                onClick={() => setWindowMode(r.value)}
                             >
                                 {r.label}
                             </button>
                         ))}
                     </div>
-                    {summary && summary.runCount > 0 && (
+                    {summary && summary.runCount > 0 && isCustomRangeValid && (
                         <button
                             type="button"
                             className="btn-secondary usage-export-btn"
@@ -160,9 +205,46 @@ export function UsageStatsCard({ locale, adapters, showToast }: UsageStatsCardPr
                 </div>
             </div>
 
+            {isCustom && (
+                <div className="usage-custom-range">
+                    <label className="usage-date-field">
+                        <span>{text.fromDate}</span>
+                        <input
+                            type="date"
+                            className="usage-date-input"
+                            value={customFrom}
+                            max={customTo || undefined}
+                            onChange={(e) => setCustomFrom(e.target.value)}
+                        />
+                    </label>
+                    <span className="usage-date-sep" aria-hidden="true">—</span>
+                    <label className="usage-date-field">
+                        <span>{text.toDate}</span>
+                        <input
+                            type="date"
+                            className="usage-date-input"
+                            value={customTo}
+                            min={customFrom || undefined}
+                            onChange={(e) => setCustomTo(e.target.value)}
+                        />
+                    </label>
+                    {!isCustomRangeValid && (
+                        <span className="usage-range-error" role="alert">
+                            {text.invalidRange}
+                        </span>
+                    )}
+                </div>
+            )}
+
             <div className="studio-group other-section-card">
 
-            {!summary || summary.runCount === 0 ? (
+            {!isCustomRangeValid ? (
+                summaryQuery.isError ? (
+                <p className="usage-range-error" role="alert">
+                    {text.loadFailed}
+                </p>
+            ) : <p className="other-logs-empty">{text.invalidRange}</p>
+            ) : !summary || summary.runCount === 0 ? (
                 <p className="other-logs-empty">{text.empty}</p>
             ) : (
                 <>

@@ -1,10 +1,43 @@
 import { execFileSync, spawn } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const environment = { ...process.env }
 delete environment.ELECTRON_RUN_AS_NODE
+
+const scriptDirectory = dirname(fileURLToPath(import.meta.url))
+const desktopRoot = resolve(scriptDirectory, '..')
+
+const buildMacIconIcns = (sourcePng, targetIcns) => {
+  const iconsetDir = `${targetIcns}.iconset`
+  rmSync(iconsetDir, { recursive: true, force: true })
+  mkdirSync(iconsetDir, { recursive: true })
+  try {
+    const sizes = [
+      [16, 'icon_16x16.png'],
+      [32, 'icon_16x16@2x.png'],
+      [32, 'icon_32x32.png'],
+      [64, 'icon_32x32@2x.png'],
+      [128, 'icon_128x128.png'],
+      [256, 'icon_128x128@2x.png'],
+      [256, 'icon_256x256.png'],
+      [512, 'icon_256x256@2x.png'],
+      [512, 'icon_512x512.png'],
+      [1024, 'icon_512x512@2x.png'],
+    ]
+    for (const [size, fileName] of sizes) {
+      execFileSync('sips', ['-z', String(size), String(size), sourcePng, '--out', join(iconsetDir, fileName)], {
+        stdio: 'ignore',
+      })
+    }
+    execFileSync('iconutil', ['-c', 'icns', iconsetDir, '-o', targetIcns], {
+      stdio: 'ignore',
+    })
+  } finally {
+    rmSync(iconsetDir, { recursive: true, force: true })
+  }
+}
 
 const prepareMacDevelopmentRuntime = () => {
   if (process.platform !== 'darwin') return undefined
@@ -18,11 +51,13 @@ const prepareMacDevelopmentRuntime = () => {
     '.cache',
     'peonyai-electron',
     electronPackage.version,
-    'v3',
+    'v4',
   )
   const sourceApplication = join(electronPackageDirectory, 'dist', 'Electron.app')
   const targetApplication = join(runtimeDirectory, 'Peony.app')
   const infoPlist = join(targetApplication, 'Contents', 'Info.plist')
+  const targetIcns = join(targetApplication, 'Contents', 'Resources', 'electron.icns')
+  const sourceLogoPng = join(desktopRoot, 'public', 'logo-mac.png')
   let requiresSigning = false
 
   if (!existsSync(targetApplication)) {
@@ -34,7 +69,7 @@ const prepareMacDevelopmentRuntime = () => {
   const metadata = {
     CFBundleDisplayName: 'Peony',
     CFBundleName: 'Peony',
-    CFBundleIdentifier: 'com.shuaihuadu.inkwell.dev',
+    CFBundleIdentifier: 'com.shuaihuadu.peony.dev',
   }
 
   for (const [key, value] of Object.entries(metadata)) {
@@ -49,12 +84,32 @@ const prepareMacDevelopmentRuntime = () => {
     requiresSigning = true
   }
 
+  if (existsSync(sourceLogoPng)) {
+    const needsIconRebuild =
+      requiresSigning ||
+      !existsSync(targetIcns) ||
+      statSync(sourceLogoPng).mtimeMs > statSync(targetIcns).mtimeMs
+    if (needsIconRebuild) {
+      buildMacIconIcns(sourceLogoPng, targetIcns)
+      requiresSigning = true
+    }
+  }
+
   if (requiresSigning) {
     execFileSync(
       'codesign',
       ['--force', '--deep', '--sign', '-', targetApplication],
       { stdio: 'inherit' },
     )
+    try {
+      execFileSync(
+        '/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister',
+        ['-f', targetApplication],
+        { stdio: 'ignore' },
+      )
+    } catch {
+      // Best-effort LaunchServices registration for macOS Notification Center icon/name.
+    }
   }
 
   return runtimeDirectory

@@ -127,6 +127,7 @@ function escapeCsvCell(value: string | number | null | undefined): string {
 export function formatUsageCsv(
     summary: UsageSummary,
     agentNames: ReadonlyMap<string, string>,
+    rangeLabel?: string,
 ): string {
     const rows: string[] = [];
     const pushRow = (cells: Array<string | number | null | undefined>) => {
@@ -146,7 +147,7 @@ export function formatUsageCsv(
 
     pushRow([
         "Summary",
-        summary.days ? `Last ${summary.days} days` : "All time",
+        rangeLabel ?? (summary.days ? `Last ${summary.days} days` : "All time"),
         summary.runCount,
         summary.reportedRunCount,
         summary.inputTokens,

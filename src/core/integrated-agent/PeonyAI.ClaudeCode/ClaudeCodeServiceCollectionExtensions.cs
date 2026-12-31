@@ -16,6 +16,7 @@ public static class ClaudeCodeServiceCollectionExtensions
     {
         ArgumentNullException.ThrowIfNull(services);
         services.AddSingleton<IAgentAdapter, ClaudeCodeAgentAdapter>();
+        services.AddSingleton(new IntegratedAgentPackageDescriptor("claude-code", "npm", "@anthropic-ai/claude-code@latest", "claude"));
         return services;
     }
 }

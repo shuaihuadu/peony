@@ -16,6 +16,10 @@ public static class GithubCopilotServiceCollectionExtensions
     {
         ArgumentNullException.ThrowIfNull(services);
         services.AddSingleton<IAgentAdapter, GithubCopilotAgentAdapter>();
+        services.AddSingleton(new IntegratedAgentPackageDescriptor(
+            "github-copilot",
+            "builtin",
+            ManualGuidance: "GitHub Copilot 使用应用内置的官方 SDK 运行时，随 Peony 版本一并更新。"));
         return services;
     }
 }

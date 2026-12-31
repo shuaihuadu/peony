@@ -237,7 +237,7 @@ export interface TaskRecord {
     updatedAt: string;
 }
 
-interface TaskPage {
+export interface TaskPage {
     items: TaskRecord[];
     pageNumber: number;
     totalPages: number;
@@ -762,10 +762,25 @@ export const hostClient = {
             `/api/schedules/${encodeURIComponent(id)}/run`,
             { method: "POST" },
         ),
-    getUsageSummary: (days?: number | null) =>
-        requestJson<UsageSummary>(
-            days && days > 0 ? `/api/usage/summary?days=${encodeURIComponent(String(days))}` : "/api/usage/summary",
-        ),
+    getUsageSummary: (
+        days?: number | null,
+        range?: { from?: string | null; to?: string | null },
+    ) => {
+        const params = new URLSearchParams();
+        if (range?.from) {
+            params.set("from", range.from);
+        }
+        if (range?.to) {
+            params.set("to", range.to);
+        }
+        if (!range?.from && !range?.to && days && days > 0) {
+            params.set("days", String(days));
+        }
+        const qs = params.toString();
+        return requestJson<UsageSummary>(
+            qs ? `/api/usage/summary?${qs}` : "/api/usage/summary",
+        );
+    },
     listScheduleRuns: () =>
         requestJson<ScheduleRunRecord[]>("/api/schedules/runs"),
     listActiveScheduleRuns: () =>

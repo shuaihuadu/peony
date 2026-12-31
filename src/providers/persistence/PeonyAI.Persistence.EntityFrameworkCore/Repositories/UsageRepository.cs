@@ -28,18 +28,35 @@ internal sealed class UsageRepository(IPeonyAIDbContextFactory dbContextFactory)
     }
 
     /// <inheritdoc />
-    public async Task<UsageSummary> GetSummaryAsync(int? days = null, CancellationToken cancellationToken = default)
+    public Task<UsageSummary> GetSummaryAsync(int? days = null, CancellationToken cancellationToken = default) =>
+        this.GetSummaryAsync(days, from: null, toExclusive: null, cancellationToken);
+
+    /// <inheritdoc />
+    public async Task<UsageSummary> GetSummaryAsync(
+        int? days,
+        DateTimeOffset? from,
+        DateTimeOffset? toExclusive,
+        CancellationToken cancellationToken = default)
     {
-        int? normalizedDays = days is > 0 ? Math.Min(days.Value, 3650) : null;
-        DateTimeOffset? cutoff = normalizedDays is { } d
-            ? new DateTimeOffset(DateTime.UtcNow.Date.AddDays(-(d - 1)), TimeSpan.Zero)
-            : null;
+        bool hasCustomRange = from is not null || toExclusive is not null;
+        int? normalizedDays = !hasCustomRange && days is > 0 ? Math.Min(days.Value, 3650) : null;
+        DateTimeOffset? lowerBound = hasCustomRange
+            ? from?.ToUniversalTime()
+            : normalizedDays is { } d
+                ? new DateTimeOffset(DateTime.UtcNow.Date.AddDays(-(d - 1)), TimeSpan.Zero)
+                : null;
+        DateTimeOffset? upperBound = hasCustomRange ? toExclusive?.ToUniversalTime() : null;
 
         await using PeonyAIDbContext context = dbContextFactory.Build();
         IQueryable<UsageRecordEntity> query = context.UsageRecords.AsNoTracking();
-        if (cutoff is { } since)
+        if (lowerBound is { } since)
         {
             query = query.Where(row => row.RecordedAt >= since);
+        }
+
+        if (upperBound is { } until)
+        {
+            query = query.Where(row => row.RecordedAt < until);
         }
 
         List<UsageRecordEntity> rows = await query.ToListAsync(cancellationToken).ConfigureAwait(false);

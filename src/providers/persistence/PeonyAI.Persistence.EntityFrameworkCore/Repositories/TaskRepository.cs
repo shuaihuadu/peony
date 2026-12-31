@@ -18,10 +18,46 @@ internal sealed class TaskRepository(IPeonyAIDbContextFactory dbContextFactory) 
     }
 
     /// <inheritdoc />
-    public async Task<PagedResult<TaskRecord>> ListTaskPageAsync(int pageNumber, int pageSize, CancellationToken cancellationToken = default)
+    public Task<PagedResult<TaskRecord>> ListTaskPageAsync(int pageNumber, int pageSize, CancellationToken cancellationToken = default) =>
+        this.ListTaskPageAsync(pageNumber, pageSize, query: null, agentId: null, folderId: null, cancellationToken);
+
+    /// <inheritdoc />
+    public async Task<PagedResult<TaskRecord>> ListTaskPageAsync(
+        int pageNumber,
+        int pageSize,
+        string? query,
+        string? agentId = null,
+        Guid? folderId = null,
+        CancellationToken cancellationToken = default)
     {
         await using PeonyAIDbContext context = dbContextFactory.Build();
-        return await OrderTasks(context.Set<TaskEntity>().AsNoTracking())
+        IQueryable<TaskEntity> source = context.Set<TaskEntity>().AsNoTracking();
+
+        if (!string.IsNullOrWhiteSpace(query))
+        {
+            string lowerQuery = query.Trim().ToLowerInvariant();
+            source = source.Where(row => row.Title.ToLower().Contains(lowerQuery));
+        }
+
+        if (!string.IsNullOrWhiteSpace(agentId))
+        {
+            string normalizedAgent = agentId.Trim().ToLowerInvariant();
+            if (normalizedAgent is "peony" or "peony-agent")
+            {
+                source = source.Where(row => row.AgentId.ToLower() == "peony" || row.AgentId.ToLower() == "peony-agent");
+            }
+            else
+            {
+                source = source.Where(row => row.AgentId.ToLower() == normalizedAgent);
+            }
+        }
+
+        if (folderId is Guid targetFolder)
+        {
+            source = source.Where(row => row.FolderId == targetFolder);
+        }
+
+        return await OrderTasks(source)
             .GetPagedResultAsync(pageNumber, pageSize, ToModel, cancellationToken: cancellationToken).ConfigureAwait(false);
     }
 

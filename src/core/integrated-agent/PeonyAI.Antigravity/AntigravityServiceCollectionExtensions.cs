@@ -16,6 +16,7 @@ public static class AntigravityServiceCollectionExtensions
     {
         ArgumentNullException.ThrowIfNull(services);
         services.AddSingleton<IAgentAdapter, AntigravityAgentAdapter>();
+        services.AddSingleton(new IntegratedAgentPackageDescriptor("antigravity", "antigravity-script", ExecutableName: "agy"));
         return services;
     }
 }

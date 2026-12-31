@@ -3,20 +3,47 @@
 namespace PeonyAI;
 
 /// <summary>
-/// 通用标准端点规则，用于 OpenAI、Anthropic、Google 以及自定义兼容接口的配置校验与地址解析。
+/// 通用标准端点规则，用于 OpenAI、Anthropic、Google 以及自定义兼容接口的能力描述、配置校验与地址解析。
 /// </summary>
 /// <param name="endpointType">对应的端点类型。</param>
 /// <param name="defaultUrl">用户未填写地址时使用的默认官方地址；自定义端点为 <see langword="null"/>。</param>
+/// <param name="endpointPlaceholder">前端展示的示例地址占位符。</param>
 /// <param name="supportedFormats">该平台允许使用的接口协议列表；为空表示允许所有协议。</param>
 /// <param name="allowNoAuthentication">是否允许使用「无认证」方式（例如本地 Ollama）。</param>
 internal sealed class StandardModelEndpointRule(
     ModelEndpointType endpointType,
     string? defaultUrl,
+    string endpointPlaceholder,
     ModelApiFormat[] supportedFormats,
     bool allowNoAuthentication) : IModelEndpointRule
 {
+    private static readonly ModelProviderFieldDescriptor[] standardApiKeyFields =
+    [
+        new("apiKey", IsSecret: true, Required: true, [ModelAuthenticationMethod.ApiKey]),
+    ];
+
+    private static readonly ModelApiFormat[] allFormats =
+    [
+        ModelApiFormat.OpenAIChatCompletions,
+        ModelApiFormat.OpenAIResponses,
+        ModelApiFormat.AnthropicMessages,
+        ModelApiFormat.GeminiGenerateContent,
+    ];
+
     /// <inheritdoc />
     public ModelEndpointType EndpointType => endpointType;
+
+    /// <inheritdoc />
+    public ModelProviderEndpointDescriptor Descriptor { get; } = new(
+        endpointType,
+        supportedFormats.Length > 0 ? supportedFormats : allFormats,
+        allowNoAuthentication
+            ? [ModelAuthenticationMethod.ApiKey, ModelAuthenticationMethod.None]
+            : [ModelAuthenticationMethod.ApiKey],
+        ModelAuthenticationMethod.ApiKey,
+        RequiresEndpointUrl: defaultUrl is null,
+        endpointPlaceholder,
+        standardApiKeyFields);
 
     /// <inheritdoc />
     public (ErrorDescriptor Error, string Message)? Validate(ModelProviderConfig config)

@@ -3,14 +3,19 @@
 namespace PeonyAI;
 
 /// <summary>
-/// 描述一种模型服务平台（端点类型）的配置校验规则和请求地址解析规则。
+/// 描述一种模型服务平台（端点类型）的能力目录元数据、配置校验规则和请求地址解析规则。
 /// </summary>
-internal interface IModelEndpointRule
+public interface IModelEndpointRule
 {
     /// <summary>
     /// 获取该规则对应的端点类型。
     /// </summary>
     ModelEndpointType EndpointType { get; }
+
+    /// <summary>
+    /// 获取供目录与前端表单消费的端点能力描述。
+    /// </summary>
+    ModelProviderEndpointDescriptor Descriptor { get; }
 
     /// <summary>
     /// 校验该平台下的接口格式、认证方式、地址和身份参数组合是否合法。

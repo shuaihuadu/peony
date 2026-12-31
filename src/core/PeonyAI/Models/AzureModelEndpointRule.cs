@@ -9,8 +9,28 @@ internal sealed class AzureModelEndpointRule : IModelEndpointRule
 {
     private const string ProjectsPrefix = "/api/projects/";
 
+    private static readonly ModelProviderFieldDescriptor[] azureFields =
+    [
+        new("apiKey", IsSecret: true, Required: true, [ModelAuthenticationMethod.ApiKey]),
+        new(ModelProviderConfig.TenantIdOptionKey, IsSecret: false, Required: false, [ModelAuthenticationMethod.AzureCli]),
+        new(ModelProviderConfig.SubscriptionIdOptionKey, IsSecret: false, Required: false, [ModelAuthenticationMethod.AzureCli]),
+        new(ModelProviderConfig.TenantIdOptionKey, IsSecret: false, Required: true, [ModelAuthenticationMethod.ClientSecret]),
+        new(ModelProviderConfig.ClientIdOptionKey, IsSecret: false, Required: true, [ModelAuthenticationMethod.ClientSecret]),
+        new("clientSecret", IsSecret: true, Required: true, [ModelAuthenticationMethod.ClientSecret]),
+    ];
+
     /// <inheritdoc />
     public ModelEndpointType EndpointType => ModelEndpointType.Azure;
+
+    /// <inheritdoc />
+    public ModelProviderEndpointDescriptor Descriptor { get; } = new(
+        ModelEndpointType.Azure,
+        [ModelApiFormat.OpenAIChatCompletions, ModelApiFormat.OpenAIResponses, ModelApiFormat.AnthropicMessages],
+        [ModelAuthenticationMethod.DefaultAzureCredential, ModelAuthenticationMethod.ApiKey, ModelAuthenticationMethod.AzureCli, ModelAuthenticationMethod.ClientSecret],
+        ModelAuthenticationMethod.DefaultAzureCredential,
+        RequiresEndpointUrl: true,
+        "https://resource.services.ai.azure.com",
+        azureFields);
 
     /// <inheritdoc />
     public (ErrorDescriptor Error, string Message)? Validate(ModelProviderConfig config)

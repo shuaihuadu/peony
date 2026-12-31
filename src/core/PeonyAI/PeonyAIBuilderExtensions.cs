@@ -44,6 +44,11 @@ public static class PeonyAIBuilderExtensions
         services.AddSingleton<IModelAuthenticationStrategy, AzureCliModelAuthenticationStrategy>();
         services.AddSingleton<IModelAuthenticationStrategy, ClientSecretModelAuthenticationStrategy>();
         services.AddSingleton(_ => TokenModelAuthentication.CreateDefaultAzureStrategy(static () => new DefaultAzureCredential()));
+        foreach (IModelEndpointRule endpointRule in ModelEndpointRuleRegistry.DefaultRules)
+        {
+            services.AddSingleton(endpointRule);
+        }
+
         services.AddSingleton<ModelConnectionResolver>();
         services.AddSingleton<IChatClientProvider, OpenAIChatClientProvider>();
         services.AddSingleton<IChatClientProvider, OpenAIResponsesChatClientProvider>();
