@@ -833,6 +833,40 @@ public sealed class PeonyMafAndModelsTests
         }
     }
 
+    [TestMethod]
+    public async Task PeonyAgentAdapter_BuildUserMessageAsync_AttachesImageAsDataContentAsync()
+    {
+        // Arrange
+        string workspaceDir = Path.Combine(Path.GetTempPath(), $"peony-img-ws-{Guid.CreateVersion7():N}");
+        Directory.CreateDirectory(workspaceDir);
+        string pngPath = Path.Combine(workspaceDir, "shot.png");
+        byte[] pngBytes = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
+        await File.WriteAllBytesAsync(pngPath, pngBytes).ConfigureAwait(false);
+        try
+        {
+            AgentRunRequest request = new(
+                Guid.CreateVersion7(),
+                workspaceDir,
+                "Describe this screenshot.",
+                AgentExecutionMode.PlanOnly,
+                ContextFiles: [pngPath]);
+
+            // Act
+            ChatMessage message = await PeonyAgentAdapter.BuildUserMessageAsync(request, CancellationToken.None).ConfigureAwait(false);
+
+            // Assert
+            DataContent? imageContent = message.Contents.OfType<DataContent>().FirstOrDefault();
+            Assert.IsNotNull(imageContent);
+            Assert.AreEqual("image/png", imageContent.MediaType);
+            CollectionAssert.AreEqual(pngBytes, imageContent.Data.ToArray());
+            StringAssert.Contains(message.Text ?? string.Empty, "attached as image");
+        }
+        finally
+        {
+            Directory.Delete(workspaceDir, true);
+        }
+    }
+
     private sealed class StaticModelProviderRepository(IReadOnlyList<ModelProviderConfig> providers) : IModelProviderRepository
     {
         public Task<IReadOnlyList<ModelProviderConfig>> ListModelProvidersAsync(CancellationToken cancellationToken = default) =>

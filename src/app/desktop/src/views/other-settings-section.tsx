@@ -1,20 +1,31 @@
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { resources, type AppLocale } from "../shared/i18n/resources";
+import { viewCopy } from "../shared/i18n/view-copy";
 import {
     hostClient,
     type RegisteredAgentStatus,
 } from "../shared/network/host-client";
 import type { LocalService } from "../shared/network/use-local-service";
 
+const closeToTrayStorageKey = "peony.closeToTray.v1";
+
 const otherCopy = {
     "zh-CN": {
-        subtitle: "查看本地服务状态、数据位置、安全存储及诊断日志。",
+        subtitle: "查看本地服务状态、文件安全保护、桌面行为及诊断日志。",
         restart: "重启本地服务",
         restarting: "重启中…",
         latency: (ms: number) => `${ms} ms`,
         lastChecked: (time: string) => `上次检测 ${time}`,
         appVersion: "应用版本",
+        checkUpdate: "检查更新",
+        checkingUpdate: "检查中…",
+        upToDate: "已是最新版",
+        newVersionFound: (v: string) => `发现新版本 v${v}`,
+        openRelease: "前往下载",
+        updateCheckFailed: "检查更新失败，请稍后重试",
+        trayTitle: "关闭窗口时最小化到系统托盘",
+        trayDesc: "开启后关闭主窗口时应用会在系统托盘保持后台运行，确保定时任务正常触发。",
         serviceAddress: "服务地址",
         dataLocation: "本地数据位置",
         secureStorage: "系统安全存储",
@@ -40,12 +51,20 @@ const otherCopy = {
         noLogsExternal: "当前为外部开发宿主模式，日志输出在开发终端中。",
     },
     "en-US": {
-        subtitle: "Inspect local service status, data directory, secure storage, and diagnostic logs.",
+        subtitle: "Inspect local service status, file safety protections, desktop behavior, and diagnostic logs.",
         restart: "Restart service",
         restarting: "Restarting…",
         latency: (ms: number) => `${ms} ms`,
         lastChecked: (time: string) => `Last checked ${time}`,
         appVersion: "App version",
+        checkUpdate: "Check for updates",
+        checkingUpdate: "Checking…",
+        upToDate: "Up to date",
+        newVersionFound: (v: string) => `v${v} available`,
+        openRelease: "Download",
+        updateCheckFailed: "Could not check for updates",
+        trayTitle: "Minimize to system tray on close",
+        trayDesc: "Keep Peony running in the tray when closing the window so scheduled tasks keep firing.",
         serviceAddress: "Service address",
         dataLocation: "Local data location",
         secureStorage: "Secure storage",
@@ -97,8 +116,64 @@ export function OtherSettingsSection({
     showToast,
 }: OtherSettingsSectionProps) {
     const t = resources[locale];
+    const copy = viewCopy[locale];
     const text = otherCopy[locale];
     const [logsOpen, setLogsOpen] = useState(false);
+    const [closeToTray, setCloseToTray] = useState<boolean>(() => {
+        if (typeof window === "undefined") return false;
+        try {
+            return window.localStorage.getItem(closeToTrayStorageKey) === "1";
+        } catch {
+            return false;
+        }
+    });
+    const [checkingUpdate, setCheckingUpdate] = useState(false);
+    const [updateInfo, setUpdateInfo] = useState<{
+        latestVersion: string | null;
+        hasUpdate: boolean;
+        releaseUrl: string;
+    } | null>(null);
+
+    useEffect(() => {
+        void window.peonyai?.setCloseToTray?.(closeToTray);
+    }, [closeToTray]);
+
+    const handleToggleCloseToTray = async () => {
+        const next = !closeToTray;
+        setCloseToTray(next);
+        try {
+            window.localStorage.setItem(closeToTrayStorageKey, next ? "1" : "0");
+        } catch {
+            // Ignore storage errors.
+        }
+        await window.peonyai?.setCloseToTray?.(next);
+    };
+
+    const handleCheckAppUpdate = async () => {
+        if (checkingUpdate || !window.peonyai?.checkAppUpdate) return;
+        setCheckingUpdate(true);
+        try {
+            const result = await window.peonyai.checkAppUpdate();
+            if (result.error) {
+                showToast(`${text.updateCheckFailed} (${result.error})`);
+                return;
+            }
+            setUpdateInfo({
+                latestVersion: result.latestVersion,
+                hasUpdate: result.hasUpdate,
+                releaseUrl: result.releaseUrl,
+            });
+            showToast(
+                result.hasUpdate && result.latestVersion
+                    ? text.newVersionFound(result.latestVersion)
+                    : text.upToDate,
+            );
+        } catch {
+            showToast(text.updateCheckFailed);
+        } finally {
+            setCheckingUpdate(false);
+        }
+    };
 
     const metadataQuery = useQuery({
         queryKey: ["desktop-app-metadata"],
@@ -295,7 +370,34 @@ export function OtherSettingsSection({
                         <span className="other-info-label">
                             {text.appVersion}
                         </span>
-                        <span className="other-info-value">{versionLabel}</span>
+                        <div className="other-info-inline">
+                            <span className="other-info-value">{versionLabel}</span>
+                            {window.peonyai?.checkAppUpdate && (
+                                <button
+                                    type="button"
+                                    className="agent-card-path-btn"
+                                    disabled={checkingUpdate}
+                                    onClick={() => void handleCheckAppUpdate()}
+                                >
+                                    {checkingUpdate
+                                        ? text.checkingUpdate
+                                        : text.checkUpdate}
+                                </button>
+                            )}
+                            {updateInfo?.hasUpdate && updateInfo.latestVersion && (
+                                <button
+                                    type="button"
+                                    className="agent-card-path-btn"
+                                    onClick={() =>
+                                        void window.peonyai?.openExternal?.(
+                                            updateInfo.releaseUrl,
+                                        )
+                                    }
+                                >
+                                    {`${text.newVersionFound(updateInfo.latestVersion)} · ${text.openRelease}`}
+                                </button>
+                            )}
+                        </div>
                     </div>
 
                     <div className="other-info-item">
@@ -362,6 +464,60 @@ export function OtherSettingsSection({
                             )}
                         </div>
                     </div>
+
+                    {window.peonyai?.setCloseToTray && (
+                        <div className="other-info-item other-info-item-wide">
+                            <div
+                                className="pref-row"
+                                style={{ margin: 0, padding: "8px 10px" }}
+                            >
+                                <div>
+                                    <h4>{text.trayTitle}</h4>
+                                    <p>{text.trayDesc}</p>
+                                </div>
+                                <button
+                                    type="button"
+                                    className="btn-secondary"
+                                    onClick={() =>
+                                        void handleToggleCloseToTray()
+                                    }
+                                >
+                                    {closeToTray
+                                        ? t.common.enabled
+                                        : t.common.disabled}
+                                </button>
+                            </div>
+                        </div>
+                    )}
+                </div>
+            </div>
+
+            <div className="studio-group other-section-card">
+                <div className="other-card-head">
+                    <div className="other-card-title-wrap">
+                        <h3>{t.settings.navSafety}</h3>
+                        <p className="other-card-desc">
+                            {copy.settings.safetyDescription}
+                        </p>
+                    </div>
+                </div>
+                <div className="pref-row">
+                    <div>
+                        <h4>{copy.settings.folderAccess}</h4>
+                        <p>{copy.settings.folderAccessDescription}</p>
+                    </div>
+                    <span className="badge badge-added">
+                        {t.common.enabled}
+                    </span>
+                </div>
+                <div className="pref-row">
+                    <div>
+                        <h4>{copy.settings.backups}</h4>
+                        <p>{copy.settings.backupsDescription}</p>
+                    </div>
+                    <span className="badge badge-added">
+                        {t.common.enabled}
+                    </span>
                 </div>
             </div>
 

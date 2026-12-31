@@ -15,6 +15,7 @@ namespace PeonyAI;
 /// <param name="instructions">执行实例的系统指令。</param>
 /// <param name="skillIds">执行实例允许使用的技能标识。</param>
 /// <param name="mcpTools">MCP 工具装配服务。</param>
+/// <param name="builtInTools">系统内置工具注册表。</param>
 public sealed class PeonyAgentAdapter(
     IModelProviderRepository store,
     ChatClientFactory chatClientFactory,
@@ -25,9 +26,11 @@ public sealed class PeonyAgentAdapter(
     string? agentName = null,
     string? instructions = null,
     IReadOnlyList<string>? skillIds = null,
-    PeonyMcpTools? mcpTools = null) : IAgentAdapter, ITextChatAgentAdapter, IConversationHistoryAgentAdapter
+    PeonyMcpTools? mcpTools = null,
+    BuiltInToolRegistry? builtInTools = null) : IAgentAdapter, ITextChatAgentAdapter, IConversationHistoryAgentAdapter
 {
     private const int MaxContextFileBytes = 32 * 1024;
+    private const int MaxInlineImageBytes = 8 * 1024 * 1024;
     private readonly TimeProvider _timeProvider = timeProvider ?? TimeProvider.System;
     private readonly string _agentName = agentName ?? descriptorInstance.DisplayName;
     private readonly string _instructions = instructions ?? string.Empty;
@@ -91,12 +94,20 @@ public sealed class PeonyAgentAdapter(
         using RunUsageChatClient chatClient = new(providerClient, modelId);
         IReadOnlyList<SkillDescriptor> activeSkills = await this.LoadActiveSkillsAsync(cancellationToken).ConfigureAwait(false);
         string instructions = this.BuildInstructions(request, activeSkills);
-        string userPrompt = await BuildPromptWithContextFilesAsync(request, cancellationToken).ConfigureAwait(false);
+        ChatMessage userMessage = await BuildUserMessageAsync(request, cancellationToken).ConfigureAwait(false);
 
         Channel<AgentRunEvent> eventChannel = Channel.CreateUnbounded<AgentRunEvent>();
         PeonyFolderTools folderTools = new(request, fileGuard, approvalBroker, evt => eventChannel.Writer.TryWrite(evt));
         IList<AITool> tools = folderTools.CreateTools();
         tools.Add(new PeonyRunTodoTool(evt => eventChannel.Writer.TryWrite(evt)).Create());
+        if (builtInTools is not null)
+        {
+            BuiltInToolExecutionContext builtInContext = new(request, fileGuard, approvalBroker, evt => eventChannel.Writer.TryWrite(evt));
+            foreach (AITool builtInTool in builtInTools.CreateEnabledTools(builtInContext))
+            {
+                tools.Add(builtInTool);
+            }
+        }
         using CancellationTokenSource runCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         CancellationToken runToken = runCancellation.Token;
 
@@ -125,7 +136,7 @@ public sealed class PeonyAgentAdapter(
                         DisableAgentModeProvider = true,
                         DisableAgentSkillsProvider = true,
                     });
-                    IEnumerable<ChatMessage> messages = conversation.Append(new ChatMessage(ChatRole.User, userPrompt));
+                    IEnumerable<ChatMessage> messages = conversation.Append(userMessage);
                     await foreach (AgentResponseUpdate update in mafAgent.RunStreamingAsync(messages, cancellationToken: runToken).ConfigureAwait(false))
                     {
                         if (!string.IsNullOrEmpty(update.Text))
@@ -298,12 +309,19 @@ public sealed class PeonyAgentAdapter(
 
     internal static async Task<string> BuildPromptWithContextFilesAsync(AgentRunRequest request, CancellationToken cancellationToken)
     {
+        ChatMessage message = await BuildUserMessageAsync(request, cancellationToken).ConfigureAwait(false);
+        return message.Text ?? request.Prompt;
+    }
+
+    internal static async Task<ChatMessage> BuildUserMessageAsync(AgentRunRequest request, CancellationToken cancellationToken)
+    {
         if (request.ContextFiles is null || request.ContextFiles.Count == 0)
         {
-            return request.Prompt;
+            return new ChatMessage(ChatRole.User, request.Prompt);
         }
 
         StringBuilder builder = new();
+        List<AIContent> contents = [];
         builder.AppendLine("Referenced files:");
         foreach (string filePath in request.ContextFiles)
         {
@@ -323,6 +341,20 @@ public sealed class PeonyAgentAdapter(
                 }
 
                 FileInfo info = new(resolvedPath);
+                if (TryGetImageMediaType(resolvedPath, out string? imageMediaType))
+                {
+                    if (info.Length > MaxInlineImageBytes)
+                    {
+                        builder.AppendLine($"- {filePath} (omitted: image size {info.Length} bytes exceeds inline limit)");
+                        continue;
+                    }
+
+                    byte[] bytes = await File.ReadAllBytesAsync(resolvedPath, cancellationToken).ConfigureAwait(false);
+                    contents.Add(new DataContent(bytes, imageMediaType));
+                    builder.AppendLine($"- {filePath} (attached as image, {imageMediaType})");
+                    continue;
+                }
+
                 if (info.Length > MaxContextFileBytes)
                 {
                     builder.AppendLine($"- {filePath} (omitted: file size {info.Length} bytes exceeds inline preview limit)");
@@ -342,6 +374,20 @@ public sealed class PeonyAgentAdapter(
         builder.AppendLine();
         builder.AppendLine("User request:");
         builder.Append(request.Prompt);
-        return builder.ToString();
+        contents.Insert(0, new TextContent(builder.ToString()));
+        return new ChatMessage(ChatRole.User, contents);
+    }
+
+    private static bool TryGetImageMediaType(string path, out string mediaType)
+    {
+        mediaType = Path.GetExtension(path).ToLowerInvariant() switch
+        {
+            ".png" => "image/png",
+            ".jpg" or ".jpeg" => "image/jpeg",
+            ".gif" => "image/gif",
+            ".webp" => "image/webp",
+            _ => string.Empty,
+        };
+        return mediaType.Length > 0;
     }
 }

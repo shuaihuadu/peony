@@ -532,11 +532,24 @@ export const hostClient = {
             `/api/folders/${encodeURIComponent(folderId)}/files`,
         ),
 
-    listTaskPage: (pageNumber: number, pageSize: number) => {
+    listTaskPage: (
+        pageNumber: number,
+        pageSize: number,
+        filters?: { query?: string; agentId?: string; folderId?: string },
+    ) => {
         const query = new URLSearchParams({
             pageNumber: String(pageNumber),
             pageSize: String(pageSize),
         });
+        if (filters?.query?.trim()) {
+            query.set("query", filters.query.trim());
+        }
+        if (filters?.agentId?.trim()) {
+            query.set("agentId", filters.agentId.trim());
+        }
+        if (filters?.folderId?.trim()) {
+            query.set("folderId", filters.folderId.trim());
+        }
         return requestJson<TaskPage>(`/api/tasks/page?${query}`);
     },
     getTask: (taskId: string) =>

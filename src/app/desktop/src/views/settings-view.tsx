@@ -249,7 +249,6 @@ export function SettingsView({ service }: { service: LocalService }) {
         { id: "profile", label: t.settings.navProfile },
         { id: "agents", label: t.settings.navAgents },
         { id: "models", label: t.settings.navModels },
-        { id: "safety", label: t.settings.navSafety },
         { id: "connection", label: t.settings.navOther },
     ];
 
@@ -2184,41 +2183,6 @@ export function SettingsView({ service }: { service: LocalService }) {
                                     </div>
                                 ))
                             )}
-                        </>
-                    )}
-
-                    {settingsSection === "safety" && (
-                        <>
-                            <div className="page-section-head">
-                                <div>
-                                    <h2>{t.settings.navSafety}</h2>
-                                    <p>
-                                        {copy.settings.safetyDescription}
-                                    </p>
-                                </div>
-                            </div>
-                            <div className="pref-row">
-                                <div>
-                                    <h4>{copy.settings.folderAccess}</h4>
-                                    <p>
-                                        {copy.settings.folderAccessDescription}
-                                    </p>
-                                </div>
-                                <span className="badge badge-added">
-                                    {t.common.enabled}
-                                </span>
-                            </div>
-                            <div className="pref-row">
-                                <div>
-                                    <h4>{copy.settings.backups}</h4>
-                                    <p>
-                                        {copy.settings.backupsDescription}
-                                    </p>
-                                </div>
-                                <span className="badge badge-added">
-                                    {t.common.enabled}
-                                </span>
-                            </div>
                         </>
                     )}
                 </div>

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { keepPreviousData, skipToken, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowUp, BotPlus, ChevronLeft, ChevronRight, Plus, Square } from "lucide-react";
+import { ArrowUp, BotPlus, ChevronLeft, ChevronRight, Plus, Search, Square, X } from "lucide-react";
 import { AgentIcon } from "../components/agent-icon";
 import { ResponseMarkdown } from "../components/response-markdown";
 import { AnimatedLogo } from "../components/ui/animated-logo";
@@ -106,6 +106,8 @@ export function HomeView() {
     const t = resources[locale];
     const copy = viewCopy[locale];
     const [taskPageNumber, setTaskPageNumber] = useState(1);
+    const [taskSearchQuery, setTaskSearchQuery] = useState("");
+    const [taskAgentFilter, setTaskAgentFilter] = useState("");
     const [draftFolderId, setDraftFolderId] = useState<string | null | undefined>(undefined);
     const [savingWorkspace, setSavingWorkspace] = useState(false);
     const [sending, setSending] = useState(false);
@@ -115,6 +117,8 @@ export function HomeView() {
     const [draftMode, setDraftMode] = useState<ExecutionMode>("AskBeforeEdit");
     const [prompt, setPrompt] = useState("");
     const [attachedFiles, setAttachedFiles] = useState<string[]>([]);
+    const [imagePreviews, setImagePreviews] = useState<Record<string, string>>({});
+    const [composerDragOver, setComposerDragOver] = useState(false);
     const [selectedSkills, setSelectedSkills] = useState<SkillDescriptor[]>([]);
     const [slashTrigger, setSlashTrigger] = useState<SlashTriggerMatch | null>(null);
     const [slashSelectedIndex, setSlashSelectedIndex] = useState(0);
@@ -144,8 +148,12 @@ export function HomeView() {
         queryFn: hostClient.getWorkspaceSettings,
     });
     const tasksQuery = useQuery({
-        queryKey: ["tasks", "page", taskPageNumber],
-        queryFn: () => hostClient.listTaskPage(taskPageNumber, taskPageSize),
+        queryKey: ["tasks", "page", taskPageNumber, taskSearchQuery.trim(), taskAgentFilter],
+        queryFn: () =>
+            hostClient.listTaskPage(taskPageNumber, taskPageSize, {
+                query: taskSearchQuery.trim() || undefined,
+                agentId: taskAgentFilter || undefined,
+            }),
         placeholderData: keepPreviousData,
         refetchInterval: 5000,
     });
@@ -479,11 +487,16 @@ export function HomeView() {
     const activeMode: ExecutionMode = activeTask
         ? normalizeMode(activeTask.executionMode)
         : draftMode;
+    const activeTaskTitleRef = useRef(activeTask?.title ?? "");
+    useEffect(() => {
+        activeTaskTitleRef.current = activeTask?.title ?? "";
+    }, [activeTask?.title]);
 
     useEffect(() => {
         if (!activeTask?.id) return;
         const controller = new AbortController();
         const taskId = activeTask.id;
+        const connectedAt = Date.now();
         let lastSeq = 0;
         let retryTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -525,6 +538,32 @@ export function HomeView() {
                         });
                         void queryClient.invalidateQueries({
                             queryKey: ["task-changes", taskId],
+                        });
+                        if (Date.now() - connectedAt > 1500) {
+                            void window.peonyai?.notify?.({
+                                title:
+                                    evt.eventType === "RunCompletedEvent"
+                                        ? "Peony"
+                                        : "Peony · Error",
+                                body:
+                                    activeTaskTitleRef.current ||
+                                    "Task finished",
+                                onlyWhenBackground: true,
+                            });
+                        }
+                    }
+                    if (
+                        evt.eventType === "ApprovalRequiredEvent" &&
+                        Date.now() - connectedAt > 1500
+                    ) {
+                        void window.peonyai?.notify?.({
+                            title: "Peony",
+                            body:
+                                (typeof evt.payload.summary === "string" &&
+                                    evt.payload.summary) ||
+                                activeTaskTitleRef.current ||
+                                "Approval required",
+                            onlyWhenBackground: true,
                         });
                     }
                 },
@@ -667,6 +706,70 @@ export function HomeView() {
             });
         } catch (err) {
             showToast(err instanceof Error ? err.message : String(err));
+        }
+    };
+
+    const readFileAsDataUrl = (file: File): Promise<string> =>
+        new Promise((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(typeof reader.result === "string" ? reader.result : "");
+            reader.onerror = () => reject(reader.error ?? new Error("Failed to read file"));
+            reader.readAsDataURL(file);
+        });
+
+    const attachDroppedOrPastedFiles = async (files: ReadonlyArray<File>) => {
+        if (files.length === 0) return;
+        const addedPaths: string[] = [];
+        const addedPreviews: Record<string, string> = {};
+
+        for (const file of files) {
+            const isImage = file.type.startsWith("image/");
+            const diskPath = window.peonyai?.getPathForFile?.(file) || "";
+            if (diskPath) {
+                addedPaths.push(diskPath);
+                if (isImage) {
+                    try {
+                        const dataUrl = await readFileAsDataUrl(file);
+                        if (dataUrl) addedPreviews[diskPath] = dataUrl;
+                    } catch {
+                        // Ignore preview failure.
+                    }
+                }
+                continue;
+            }
+
+            if (isImage && window.peonyai?.savePastedImage) {
+                try {
+                    const dataUrl = await readFileAsDataUrl(file);
+                    const commaIdx = dataUrl.indexOf(",");
+                    if (commaIdx > 0) {
+                        const savedPath = await window.peonyai.savePastedImage({
+                            base64: dataUrl.slice(commaIdx + 1),
+                            mimeType: file.type || "image/png",
+                            fileName: file.name || undefined,
+                        });
+                        if (savedPath) {
+                            addedPaths.push(savedPath);
+                            addedPreviews[savedPath] = dataUrl;
+                        }
+                    }
+                } catch (err) {
+                    showToast(err instanceof Error ? err.message : String(err));
+                }
+            }
+        }
+
+        if (addedPaths.length > 0) {
+            setAttachedFiles((current) => {
+                const merged = [...current];
+                for (const p of addedPaths) {
+                    if (!merged.includes(p)) merged.push(p);
+                }
+                return merged;
+            });
+        }
+        if (Object.keys(addedPreviews).length > 0) {
+            setImagePreviews((current) => ({ ...current, ...addedPreviews }));
         }
     };
 
@@ -1088,6 +1191,8 @@ export function HomeView() {
                             setDraftFolderId(undefined);
                             setDrawerOpen(false);
                             setAttachedFiles([]);
+                            setImagePreviews({});
+                            setSelectedSkills([]);
                         }}
                     >
                         <span className="new-task-left">
@@ -1097,11 +1202,63 @@ export function HomeView() {
                     </button>
                 </div>
 
+                <div className="sidebar-search-bar">
+                    <div className="sidebar-search-input-wrap">
+                        <Search size={13} aria-hidden="true" />
+                        <input
+                            type="search"
+                            className="sidebar-search-input"
+                            value={taskSearchQuery}
+                            placeholder={t.home.searchTasksPlaceholder}
+                            aria-label={t.home.searchTasksPlaceholder}
+                            onChange={(e) => {
+                                setTaskSearchQuery(e.target.value);
+                                setTaskPageNumber(1);
+                            }}
+                        />
+                        {taskSearchQuery && (
+                            <button
+                                type="button"
+                                className="sidebar-search-clear"
+                                aria-label={t.common.remove}
+                                onClick={() => {
+                                    setTaskSearchQuery("");
+                                    setTaskPageNumber(1);
+                                }}
+                            >
+                                <X size={12} aria-hidden="true" />
+                            </button>
+                        )}
+                    </div>
+                    {allAgents.length > 1 && (
+                        <select
+                            className="sidebar-agent-filter"
+                            value={taskAgentFilter}
+                            aria-label={t.home.allAgentsFilter}
+                            onChange={(e) => {
+                                setTaskAgentFilter(e.target.value);
+                                setTaskPageNumber(1);
+                            }}
+                        >
+                            <option value="">{t.home.allAgentsFilter}</option>
+                            {allAgents.map((agent) => (
+                                <option key={agent.id} value={agent.id}>
+                                    {agent.name}
+                                </option>
+                            ))}
+                        </select>
+                    )}
+                </div>
+
                 <div className="task-nav" ref={taskListRef} aria-busy={tasksQuery.isPending || tasksQuery.isFetching && tasksQuery.isPlaceholderData}>
                     {tasks.length === 0 ? (
                         tasksQuery.isPending ? <Loading label={t.home.tasksLoading} size="sm" layout="inline" /> : (
                             <div className="empty-drawer" role="status">
-                                {tasksQuery.isError ? t.home.tasksUnavailable : t.home.emptyTasks}
+                                {tasksQuery.isError
+                                    ? t.home.tasksUnavailable
+                                    : taskSearchQuery.trim() || taskAgentFilter
+                                      ? t.home.noMatchingTasks
+                                      : t.home.emptyTasks}
                             </div>
                         )
                     ) : (
@@ -1452,7 +1609,28 @@ export function HomeView() {
                 </div>
 
                 <div className="composer-area">
-                    <div className="composer-box">
+                    <div
+                        className={`composer-box ${composerDragOver ? "is-drag-over" : ""}`}
+                        onDragOver={(e) => {
+                            if (e.dataTransfer.types.includes("Files")) {
+                                e.preventDefault();
+                                setComposerDragOver(true);
+                            }
+                        }}
+                        onDragLeave={(e) => {
+                            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                                setComposerDragOver(false);
+                            }
+                        }}
+                        onDrop={(e) => {
+                            setComposerDragOver(false);
+                            const dropped = Array.from(e.dataTransfer.files ?? []);
+                            if (dropped.length > 0) {
+                                e.preventDefault();
+                                void attachDroppedOrPastedFiles(dropped);
+                            }
+                        }}
+                    >
                         {slashTrigger && (
                             <SlashCommandPopover
                                 commands={filteredSlashCommands}
@@ -1539,23 +1717,38 @@ export function HomeView() {
                                 {attachedFiles.map((file) => {
                                     const label =
                                         file.split(/[\\/]/).pop() || file;
+                                    const previewSrc = imagePreviews[file];
                                     return (
                                         <span
                                             key={file}
-                                            className="attached-chip"
+                                            className={`attached-chip ${previewSrc ? "attached-image-chip" : ""}`}
                                             title={file}
                                         >
+                                            {previewSrc && (
+                                                <img
+                                                    src={previewSrc}
+                                                    alt={label}
+                                                    className="attached-image-thumb"
+                                                />
+                                            )}
                                             <span>{label}</span>
                                             <button
                                                 type="button"
-                                                onClick={() =>
+                                                onClick={() => {
                                                     setAttachedFiles((current) =>
                                                         current.filter(
                                                             (item) =>
                                                                 item !== file,
                                                         ),
-                                                    )
-                                                }
+                                                    );
+                                                    if (previewSrc) {
+                                                        setImagePreviews((current) => {
+                                                            const next = { ...current };
+                                                            delete next[file];
+                                                            return next;
+                                                        });
+                                                    }
+                                                }}
                                             >
                                                 ×
                                             </button>
@@ -1569,6 +1762,15 @@ export function HomeView() {
                             rows={2}
                             value={prompt}
                             placeholder={t.home.placeholder}
+                            onPaste={(e) => {
+                                const clipboardFiles = Array.from(
+                                    e.clipboardData?.files ?? [],
+                                ).filter((file) => file.type.startsWith("image/"));
+                                if (clipboardFiles.length > 0) {
+                                    e.preventDefault();
+                                    void attachDroppedOrPastedFiles(clipboardFiles);
+                                }
+                            }}
                             onChange={(e) => {
                                 const nextValue = e.target.value;
                                 const cursor =

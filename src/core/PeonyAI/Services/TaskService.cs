@@ -28,6 +28,77 @@ public sealed class TaskService(ITaskRepository tasks, IFolderRepository folders
         tasks.ListTaskPageAsync(pageNumber, pageSize, cancellationToken);
 
     /// <summary>
+    /// 按可选关键词、智能体与工作目录筛选并分页返回任务列表。
+    /// </summary>
+    /// <param name="pageNumber">从 1 开始的页码。</param>
+    /// <param name="pageSize">每页记录数。</param>
+    /// <param name="query">可选的标题关键词（不区分大小写）。</param>
+    /// <param name="agentId">可选的智能体标识筛选。</param>
+    /// <param name="folderId">可选的工作目录标识筛选。</param>
+    /// <param name="cancellationToken">取消令牌。</param>
+    /// <returns>分页后的任务结果。</returns>
+    public async Task<PagedResult<TaskRecord>> ListPageAsync(
+        int pageNumber,
+        int pageSize,
+        string? query,
+        string? agentId = null,
+        Guid? folderId = null,
+        CancellationToken cancellationToken = default)
+    {
+        string? trimmedQuery = string.IsNullOrWhiteSpace(query) ? null : query.Trim();
+        string? normalizedAgent = NormalizeFilterAgentId(agentId);
+        if (trimmedQuery is null && normalizedAgent is null && folderId is null)
+        {
+            return await tasks.ListTaskPageAsync(pageNumber, pageSize, cancellationToken).ConfigureAwait(false);
+        }
+
+        IReadOnlyList<TaskRecord> all = await tasks.ListTasksAsync(cancellationToken).ConfigureAwait(false);
+        List<TaskRecord> filtered = [];
+        foreach (TaskRecord item in all)
+        {
+            if (trimmedQuery is not null
+                && !item.Title.Contains(trimmedQuery, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            if (normalizedAgent is not null
+                && !string.Equals(NormalizeFilterAgentId(item.AgentId), normalizedAgent, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            if (folderId is Guid targetFolder
+                && item.FolderId != targetFolder
+                && item.WorkspaceFolderId != targetFolder)
+            {
+                continue;
+            }
+
+            filtered.Add(item);
+        }
+
+        int skip = (pageNumber - 1) * pageSize;
+        TaskRecord[] pageItems = skip >= filtered.Count
+            ? []
+            : filtered.Skip(skip).Take(pageSize).ToArray();
+        return new PagedResult<TaskRecord>(pageItems, filtered.Count, pageNumber, pageSize);
+    }
+
+    private static string? NormalizeFilterAgentId(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return null;
+        }
+
+        string trimmed = raw.Trim();
+        return string.Equals(trimmed, "peony", StringComparison.OrdinalIgnoreCase)
+            ? "peony-agent"
+            : trimmed;
+    }
+
+    /// <summary>
     /// 更改对话标题，不改变对话的排序。
     /// </summary>
     /// <param name="id">任务标识。</param>

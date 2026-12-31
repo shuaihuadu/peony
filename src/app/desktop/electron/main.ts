@@ -3,11 +3,15 @@ import {
     BrowserWindow,
     dialog,
     ipcMain,
+    Menu,
+    nativeImage,
     net,
+    Notification,
     protocol,
     safeStorage,
     screen,
     shell,
+    Tray,
 } from "electron";
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -53,6 +57,8 @@ let localSidecarProcess: ChildProcess | null = null;
 let migratorProcess: ChildProcess | null = null;
 let startingSidecar: Promise<void> | null = null;
 let quitting = false;
+let tray: Tray | null = null;
+let closeToTray = false;
 const maxHostLogLines = 150;
 const hostLogs: string[] = [];
 
@@ -239,6 +245,7 @@ const stopLocalSidecar = (): void => {
     localSidecarProcess?.kill("SIGTERM");
 };
 
+const registerIpcHandlers = (): void => {
     ipcMain.handle("peonyai:host-logs", () => [...hostLogs]);
     ipcMain.handle("peonyai:data-directory", () => app.getPath("userData"));
     ipcMain.handle("peonyai:open-data-directory", async (_event, preferredPath?: string): Promise<boolean> => {
@@ -258,7 +265,83 @@ const stopLocalSidecar = (): void => {
         mkdirSync(targetDir, { recursive: true });
         return (await shell.openPath(targetDir)) === "";
     });
-const registerIpcHandlers = (): void => {
+
+    ipcMain.handle("peonyai:set-close-to-tray", (_event, enabled: boolean): boolean => {
+        closeToTray = Boolean(enabled);
+        return closeToTray;
+    });
+
+    ipcMain.handle(
+        "peonyai:notify",
+        (_event, payload: { title: string; body: string; onlyWhenBackground?: boolean }): boolean => {
+            if (!Notification.isSupported() || !payload?.title) return false;
+            const win = BrowserWindow.getAllWindows()[0];
+            if (payload.onlyWhenBackground && win && win.isVisible() && win.isFocused()) {
+                return false;
+            }
+            const notification = new Notification({
+                title: payload.title,
+                body: payload.body ?? "",
+                icon: existsSync(applicationIconPath) ? applicationIconPath : undefined,
+            });
+            notification.on("click", () => {
+                const target = BrowserWindow.getAllWindows()[0];
+                if (target) {
+                    if (target.isMinimized()) target.restore();
+                    target.show();
+                    target.focus();
+                }
+            });
+            notification.show();
+            return true;
+        },
+    );
+
+    ipcMain.handle("peonyai:check-app-update", async () => {
+        const currentVersion = app.getVersion();
+        try {
+            const response = await fetch(
+                "https://api.github.com/repos/shuaihuadu/peony/releases/latest",
+                {
+                    headers: {
+                        Accept: "application/vnd.github+json",
+                        "User-Agent": `Peony-Desktop/${currentVersion}`,
+                    },
+                    signal: AbortSignal.timeout(8_000),
+                },
+            );
+            if (!response.ok) {
+                return {
+                    currentVersion,
+                    latestVersion: null,
+                    hasUpdate: false,
+                    releaseUrl: "https://github.com/shuaihuadu/peony/releases",
+                    error: `HTTP ${response.status}`,
+                };
+            }
+            const data = (await response.json()) as { tag_name?: string; html_url?: string };
+            const rawTag = (data.tag_name ?? "").trim();
+            const latestVersion = rawTag.replace(/^v/i, "") || null;
+            const hasUpdate = Boolean(
+                latestVersion && compareSemver(latestVersion, currentVersion) > 0,
+            );
+            return {
+                currentVersion,
+                latestVersion,
+                hasUpdate,
+                releaseUrl: data.html_url || "https://github.com/shuaihuadu/peony/releases",
+            };
+        } catch (err) {
+            return {
+                currentVersion,
+                latestVersion: null,
+                hasUpdate: false,
+                releaseUrl: "https://github.com/shuaihuadu/peony/releases",
+                error: err instanceof Error ? err.message : String(err),
+            };
+        }
+    });
+
     ipcMain.handle("peonyai:app-metadata", () => ({
         version: app.getVersion(),
         buildNumber: __PEONYAI_BUILD_NUMBER__ || null,
@@ -333,6 +416,39 @@ const registerIpcHandlers = (): void => {
                 properties: ["openFile", "multiSelections", "showHiddenFiles"],
             });
             return result.canceled ? [] : result.filePaths;
+        },
+    );
+
+    ipcMain.handle(
+        "peonyai:save-pasted-image",
+        async (
+            _event,
+            payload: { base64: string; mimeType: string; fileName?: string },
+        ): Promise<string | null> => {
+            if (!payload || typeof payload.base64 !== "string" || !payload.base64) {
+                return null;
+            }
+            const extMap: Record<string, string> = {
+                "image/png": ".png",
+                "image/jpeg": ".jpg",
+                "image/gif": ".gif",
+                "image/webp": ".webp",
+            };
+            const ext = extMap[payload.mimeType?.toLowerCase()] ?? ".png";
+            const buffer = Buffer.from(payload.base64, "base64");
+            if (buffer.length === 0 || buffer.length > 8 * 1024 * 1024) {
+                return null;
+            }
+            const attachmentsDir = join(app.getPath("userData"), "attachments");
+            mkdirSync(attachmentsDir, { recursive: true });
+            const base = payload.fileName
+                ? payload.fileName.replace(/[^a-zA-Z0-9._-]/g, "_").replace(/\.[^.]+$/, "")
+                : "pasted-image";
+            const stamp = Date.now();
+            const rand = randomBytes(3).toString("hex");
+            const filePath = join(attachmentsDir, `${base || "image"}-${stamp}-${rand}${ext}`);
+            writeFileSync(filePath, buffer);
+            return filePath;
         },
     );
 
@@ -434,6 +550,56 @@ const registerIpcHandlers = (): void => {
     });
 };
 
+const compareSemver = (a: string, b: string): number => {
+    const parse = (v: string) =>
+        v
+            .split("-")[0]
+            .split(".")
+            .map((part) => Number.parseInt(part, 10) || 0);
+    const pa = parse(a);
+    const pb = parse(b);
+    for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+        const diff = (pa[i] ?? 0) - (pb[i] ?? 0);
+        if (diff !== 0) return diff;
+    }
+    return 0;
+};
+
+const createSystemTray = (): void => {
+    if (tray || !existsSync(applicationIconPath)) return;
+    try {
+        const icon = nativeImage.createFromPath(applicationIconPath).resize({ width: 18, height: 18 });
+        tray = new Tray(icon);
+        tray.setToolTip("Peony");
+        const showWindow = () => {
+            const win = BrowserWindow.getAllWindows()[0];
+            if (win) {
+                if (win.isMinimized()) win.restore();
+                win.show();
+                win.focus();
+            } else {
+                createWindow();
+            }
+        };
+        tray.setContextMenu(
+            Menu.buildFromTemplate([
+                { label: "Peony", click: showWindow },
+                { type: "separator" },
+                {
+                    label: "Quit",
+                    click: () => {
+                        quitting = true;
+                        app.quit();
+                    },
+                },
+            ]),
+        );
+        tray.on("click", showWindow);
+    } catch {
+        // Ignore tray initialization errors on headless environments.
+    }
+};
+
 const registerDesktopProtocol = (): void => {
     protocol.handle(desktopScheme, (request) => {
         const url = new URL(request.url);
@@ -468,6 +634,12 @@ const createWindow = (): void => {
     });
 
     window.once("ready-to-show", () => window.show());
+    window.on("close", (event) => {
+        if (!quitting && closeToTray) {
+            event.preventDefault();
+            window.hide();
+        }
+    });
     window.webContents.setWindowOpenHandler(({ url }) => {
         if (url.startsWith("https://")) {
             void shell.openExternal(url);
@@ -490,19 +662,27 @@ app.whenReady().then(() => {
     if (app.isPackaged) registerDesktopProtocol();
     registerIpcHandlers();
     createWindow();
+    createSystemTray();
     startLocalSidecar();
 
     app.on("activate", () => {
-        if (BrowserWindow.getAllWindows().length === 0) {
+        const existing = BrowserWindow.getAllWindows()[0];
+        if (existing) {
+            existing.show();
+            existing.focus();
+        } else {
             createWindow();
         }
     });
 });
 
 app.on("window-all-closed", () => {
-    if (process.platform !== "darwin") {
+    if (process.platform !== "darwin" && !closeToTray) {
         app.quit();
     }
 });
 
-app.on("before-quit", stopLocalSidecar);
+app.on("before-quit", () => {
+    quitting = true;
+    stopLocalSidecar();
+});

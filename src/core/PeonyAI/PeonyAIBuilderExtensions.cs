@@ -59,6 +59,7 @@ public static class PeonyAIBuilderExtensions
         services.AddSingleton<IWorkspaceFileGuard>(sp => sp.GetRequiredService<FileGuardService>());
         services.AddSingleton<IApprovalBroker, InMemoryApprovalBroker>();
         services.AddSingleton<IApprovalPolicy, DefaultApprovalPolicy>();
+        services.AddSingleton<IBuiltInToolProvider, WebFetchBuiltInToolProvider>();
         services.AddSingleton<BuiltInToolRegistry>();
         services.AddSingleton<SkillDirectoryScanner>();
         services.AddSingleton<RuntimeEnvironmentService>();

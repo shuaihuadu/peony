@@ -207,9 +207,9 @@ test("Real E2E: slash commands, @ mentions, skill folder UI, custom CLI path, an
         });
         expect(resetCliRes.ok).toBe(true);
 
-        // 5. Settings -> Other: status, latency, data path, Open folder, live logs from /api/diagnostics/logs
-        await page.getByRole("button", { name: "其他", exact: true }).click();
-        await expect(page.getByRole("heading", { name: "其他", exact: true })).toBeVisible();
+        // 5. Settings -> System Settings: status, latency, data path, Open folder, live logs from /api/diagnostics/logs
+        await page.getByRole("button", { name: "系统设置", exact: true }).click();
+        await expect(page.getByRole("heading", { name: "系统设置", exact: true })).toBeVisible();
         await expect(page.getByText("后端服务已连接", { exact: true })).toBeVisible({ timeout: 10_000 });
         await expect(page.locator(".other-meta-pill")).toContainText("ms");
         await expect(page.getByText(api.baseUrl)).toBeVisible();

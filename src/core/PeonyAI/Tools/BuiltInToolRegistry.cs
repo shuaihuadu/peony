@@ -8,6 +8,10 @@ namespace PeonyAI;
 /// <param name="providers">已注册的系统内置工具提供器集合。</param>
 public sealed class BuiltInToolRegistry(IEnumerable<IBuiltInToolProvider> providers)
 {
+    private readonly Dictionary<string, IBuiltInToolProvider> _providers = providers
+        .GroupBy(static p => p.Descriptor.Id, StringComparer.OrdinalIgnoreCase)
+        .ToDictionary(static g => g.Key, static g => g.Last(), StringComparer.OrdinalIgnoreCase);
+
     private readonly ConcurrentDictionary<string, BuiltInToolDescriptor> _tools = new(
         providers.Select(static p => new KeyValuePair<string, BuiltInToolDescriptor>(p.Descriptor.Id, p.Descriptor)),
         StringComparer.OrdinalIgnoreCase);
@@ -19,6 +23,32 @@ public sealed class BuiltInToolRegistry(IEnumerable<IBuiltInToolProvider> provid
     public IReadOnlyList<BuiltInToolDescriptor> ListTools()
     {
         return [.. this._tools.Values.OrderBy(static tool => tool.Name, StringComparer.OrdinalIgnoreCase)];
+    }
+
+    /// <summary>
+    /// 为当前任务上下文构造所有处于启用状态的系统内置工具。
+    /// </summary>
+    /// <param name="context">单轮任务执行上下文。</param>
+    /// <returns>已启用的工具集合。</returns>
+    public IReadOnlyList<AITool> CreateEnabledTools(BuiltInToolExecutionContext context)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        List<AITool> enabledTools = [];
+        foreach (BuiltInToolDescriptor descriptor in this._tools.Values)
+        {
+            if (!descriptor.Enabled)
+            {
+                continue;
+            }
+
+            if (this._providers.TryGetValue(descriptor.Id, out IBuiltInToolProvider? provider)
+                && provider.CreateTool(context) is AITool tool)
+            {
+                enabledTools.Add(tool);
+            }
+        }
+
+        return enabledTools;
     }
 
     /// <summary>

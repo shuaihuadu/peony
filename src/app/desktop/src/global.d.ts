@@ -21,11 +21,30 @@ export interface PeonyAIDesktopApi {
   getHostLogs?: () => Promise<string[]>;
   getDataDirectory?: () => Promise<string>;
   openDataDirectory?: (preferredPath?: string) => Promise<boolean>;
+  setCloseToTray?: (enabled: boolean) => Promise<boolean>;
+  notify?: (payload: {
+    title: string;
+    body: string;
+    onlyWhenBackground?: boolean;
+  }) => Promise<boolean>;
+  checkAppUpdate?: () => Promise<{
+    currentVersion: string;
+    latestVersion: string | null;
+    hasUpdate: boolean;
+    releaseUrl: string;
+    error?: string;
+  }>;
   selectDirectory: (defaultPath?: string) => Promise<string | null>;
   selectFiles: (options?: {
     defaultPath?: string;
     title?: string;
   }) => Promise<string[]>;
+  savePastedImage?: (payload: {
+    base64: string;
+    mimeType: string;
+    fileName?: string;
+  }) => Promise<string | null>;
+  getPathForFile?: (file: File) => string;
   selectPath: (options?: {
     mode?: "file" | "directory" | "any";
     defaultPath?: string;

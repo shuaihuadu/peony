@@ -933,6 +933,8 @@ public sealed class WebApiIntegrationTests
         // Act
         PagedResult<TaskRecord>? first = await this._client.GetFromJsonAsync<PagedResult<TaskRecord>>("/api/tasks/page?pageSize=1", serializerOptions).ConfigureAwait(false);
         PagedResult<TaskRecord>? second = await this._client.GetFromJsonAsync<PagedResult<TaskRecord>>("/api/tasks/page?pageNumber=2&pageSize=1", serializerOptions).ConfigureAwait(false);
+        PagedResult<TaskRecord>? filteredByQuery = await this._client.GetFromJsonAsync<PagedResult<TaskRecord>>("/api/tasks/page?query=second", serializerOptions).ConfigureAwait(false);
+        PagedResult<TaskRecord>? filteredByAgentMiss = await this._client.GetFromJsonAsync<PagedResult<TaskRecord>>("/api/tasks/page?agentId=codex-cli", serializerOptions).ConfigureAwait(false);
         PagedResult<TaskRecord>? beyond = await this._client.GetFromJsonAsync<PagedResult<TaskRecord>>("/api/tasks/page?pageNumber=2147483647", serializerOptions).ConfigureAwait(false);
         TaskRecord[]? legacy = await this._client.GetFromJsonAsync<TaskRecord[]>("/api/tasks", serializerOptions).ConfigureAwait(false);
         using HttpResponseMessage invalid = await this._client.GetAsync("/api/tasks/page?pageSize=101").ConfigureAwait(false);
@@ -940,12 +942,17 @@ public sealed class WebApiIntegrationTests
         // Assert
         Assert.IsNotNull(first);
         Assert.IsNotNull(second);
+        Assert.IsNotNull(filteredByQuery);
+        Assert.IsNotNull(filteredByAgentMiss);
         Assert.IsNotNull(beyond);
         Assert.IsNotNull(legacy);
         Assert.AreEqual(HttpStatusCode.BadRequest, invalid.StatusCode);
         Assert.AreEqual(2, first.TotalCount);
         Assert.IsTrue(first.HasNextPage);
         Assert.IsFalse(second.HasNextPage);
+        Assert.AreEqual(1, filteredByQuery.TotalCount);
+        Assert.AreEqual(secondTask.Id, filteredByQuery.Items.Single().Id);
+        Assert.AreEqual(0, filteredByAgentMiss.TotalCount);
         CollectionAssert.AreEqual(new[] { firstTask.Id, secondTask.Id }.OrderDescending().ToArray(), new[] { first.Items.Single().Id, second.Items.Single().Id });
         Assert.HasCount(0, beyond.Items);
         Assert.HasCount(2, legacy);

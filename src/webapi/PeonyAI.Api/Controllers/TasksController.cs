@@ -16,9 +16,12 @@ public sealed class TasksController(TaskService service) : ControllerBase
     [HttpGet]
     public async Task<IActionResult> ListAsync(CancellationToken ct) => this.Ok(await service.ListAsync(ct).ConfigureAwait(false));
 
-    /// <summary>按页列出任务。</summary>
+    /// <summary>按页列出任务，支持按标题关键词、智能体或目录筛选。</summary>
     /// <param name="pageNumber">从 1 开始的页码。</param>
     /// <param name="pageSize">每页记录数，最多 100 条。</param>
+    /// <param name="query">可选的标题搜索关键词。</param>
+    /// <param name="agentId">可选的智能体标识筛选。</param>
+    /// <param name="folderId">可选的工作目录标识筛选。</param>
     /// <param name="ct">取消令牌。</param>
     /// <returns>任务及分页信息。</returns>
     [HttpGet("page")]
@@ -27,8 +30,11 @@ public sealed class TasksController(TaskService service) : ControllerBase
     public async Task<ActionResult<PagedResult<TaskRecord>>> ListPageAsync(
         [FromQuery, Range(1, int.MaxValue)] int pageNumber = 1,
         [FromQuery, Range(1, 100)] int pageSize = 20,
+        [FromQuery] string? query = null,
+        [FromQuery] string? agentId = null,
+        [FromQuery] Guid? folderId = null,
         CancellationToken ct = default) =>
-        this.Ok(await service.ListPageAsync(pageNumber, pageSize, ct).ConfigureAwait(false));
+        this.Ok(await service.ListPageAsync(pageNumber, pageSize, query, agentId, folderId, ct).ConfigureAwait(false));
 
     /// <summary>获取任务。</summary>
     /// <param name="id">任务标识。</param>

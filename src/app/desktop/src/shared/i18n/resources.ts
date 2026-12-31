@@ -57,6 +57,9 @@ export interface UiDictionary {
     home: {
         title: string;
         newTask: string;
+        searchTasksPlaceholder: string;
+        allAgentsFilter: string;
+        noMatchingTasks: string;
         tasksLoading: string;
         tasksUnavailable: string;
         taskPagination: string;
@@ -339,6 +342,9 @@ export const resources: Record<AppLocale, UiDictionary> = {
         home: {
             title: "任务",
             newTask: "新建任务",
+            searchTasksPlaceholder: "搜索对话…",
+            allAgentsFilter: "全部智能体",
+            noMatchingTasks: "没有匹配的对话。",
             tasksLoading: "正在加载任务…",
             tasksUnavailable: "无法加载任务列表。",
             taskPagination: "任务分页",
@@ -539,7 +545,7 @@ export const resources: Record<AppLocale, UiDictionary> = {
             navAgents: "智能体",
             navModels: "AI模型",
             navSafety: "文件安全",
-            navOther: "其他",
+            navOther: "系统设置",
             defaultWorkspaceUnset: "尚未设置默认工作区",
             agentSaved: "已保存智能体",
         },
@@ -647,6 +653,9 @@ export const resources: Record<AppLocale, UiDictionary> = {
         home: {
             title: "Tasks",
             newTask: "New task",
+            searchTasksPlaceholder: "Search conversations…",
+            allAgentsFilter: "All agents",
+            noMatchingTasks: "No matching conversations.",
             tasksLoading: "Loading tasks…",
             tasksUnavailable: "Could not load tasks.",
             taskPagination: "Task pagination",
@@ -848,7 +857,7 @@ export const resources: Record<AppLocale, UiDictionary> = {
             navAgents: "Agents",
             navModels: "AI Models",
             navSafety: "File Safety",
-            navOther: "Other",
+            navOther: "System Settings",
             defaultWorkspaceUnset: "No default workspace set",
             agentSaved: "Agent saved",
         },

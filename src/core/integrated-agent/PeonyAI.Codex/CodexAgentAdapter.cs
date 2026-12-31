@@ -65,8 +65,164 @@ public sealed class CodexAgentAdapter(
                 "model/list",
                 new { },
                 timeout.Token).ConfigureAwait(false);
-            return response.Result is JsonElement result ? ParseModelListResult(result) : [];
+            IReadOnlyList<AgentRuntimeModelInfo> rpcModels = response.Result is JsonElement result
+                ? ParseModelListResult(result)
+                : [];
+            return MergeConfiguredModel(rpcModels, TryReadCodexConfigToml());
         }
+    }
+
+    private static string? TryReadCodexConfigToml()
+    {
+        try
+        {
+            string? codexHome = Environment.GetEnvironmentVariable("CODEX_HOME");
+            string root = !string.IsNullOrWhiteSpace(codexHome)
+                ? codexHome.Trim()
+                : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".codex");
+            string configPath = Path.Combine(root, "config.toml");
+            return File.Exists(configPath) ? File.ReadAllText(configPath) : null;
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// 将本机 <c>~/.codex/config.toml</c> 中配置的默认模型与自定义提供方合并到 <c>model/list</c> 结果中，
+    /// 解决未配置 <c>model_catalog_json</c> 时自定义 Azure/兼容模型未显示或未置顶的问题。
+    /// </summary>
+    /// <param name="rpcModels"><c>codex app-server</c> 返回的模型列表。</param>
+    /// <param name="configToml"><c>config.toml</c> 文本内容。</param>
+    /// <returns>合并并置顶默认模型后的列表。</returns>
+    public static IReadOnlyList<AgentRuntimeModelInfo> MergeConfiguredModel(
+        IReadOnlyList<AgentRuntimeModelInfo> rpcModels,
+        string? configToml)
+    {
+        if (string.IsNullOrWhiteSpace(configToml))
+        {
+            return rpcModels;
+        }
+
+        string? configuredModel = null;
+        string? configuredProvider = null;
+        string? configuredEffort = null;
+        string? providerDisplayName = null;
+        string? currentSection = null;
+
+        foreach (string rawLine in configToml.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries))
+        {
+            string line = rawLine.Trim();
+            if (line.Length == 0 || line.StartsWith('#'))
+            {
+                continue;
+            }
+
+            if (line.StartsWith('[') && line.EndsWith(']'))
+            {
+                currentSection = line[1..^1].Trim();
+                continue;
+            }
+
+            int eq = line.IndexOf('=');
+            if (eq <= 0)
+            {
+                continue;
+            }
+
+            string key = line[..eq].Trim();
+            string val = UnquoteTomlString(line[(eq + 1)..]);
+            if (currentSection is null)
+            {
+                if (string.Equals(key, "model", StringComparison.OrdinalIgnoreCase))
+                {
+                    configuredModel = val;
+                }
+                else if (string.Equals(key, "model_provider", StringComparison.OrdinalIgnoreCase))
+                {
+                    configuredProvider = val;
+                }
+                else if (string.Equals(key, "model_reasoning_effort", StringComparison.OrdinalIgnoreCase))
+                {
+                    configuredEffort = val;
+                }
+            }
+            else if (!string.IsNullOrWhiteSpace(configuredProvider)
+                && string.Equals(currentSection, $"model_providers.{configuredProvider}", StringComparison.OrdinalIgnoreCase)
+                && string.Equals(key, "name", StringComparison.OrdinalIgnoreCase))
+            {
+                providerDisplayName = val;
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(configuredModel))
+        {
+            return rpcModels;
+        }
+
+        List<AgentRuntimeModelInfo> merged = [.. rpcModels];
+        int existingIndex = merged.FindIndex(m => string.Equals(m.Id, configuredModel, StringComparison.OrdinalIgnoreCase));
+        if (existingIndex >= 0)
+        {
+            if (existingIndex > 0)
+            {
+                AgentRuntimeModelInfo existing = merged[existingIndex];
+                merged.RemoveAt(existingIndex);
+                merged.Insert(0, existing);
+            }
+
+            return merged;
+        }
+
+        bool isCustomProvider = !string.IsNullOrWhiteSpace(configuredProvider)
+            && !string.Equals(configuredProvider, "openai", StringComparison.OrdinalIgnoreCase);
+        string display = !string.IsNullOrWhiteSpace(providerDisplayName)
+            ? $"{providerDisplayName} - {configuredModel}"
+            : isCustomProvider
+                ? $"{configuredProvider} - {configuredModel}"
+                : configuredModel;
+        AgentRuntimeModelInfo configuredInfo = new(
+            configuredModel,
+            display,
+            providerDisplayName ?? configuredProvider,
+            [AgentReasoningEffort.Low, AgentReasoningEffort.Medium, AgentReasoningEffort.High, AgentReasoningEffort.ExtraHigh],
+            ParseReasoningEffort(configuredEffort));
+
+        // 若用户配置了自定义 provider 且未提供 model_catalog_json，优先只突出自定义模型，同时保留其余选项便于按需切换。
+        merged.Insert(0, configuredInfo);
+        return merged;
+    }
+
+    private static string UnquoteTomlString(string raw)
+    {
+        string trimmed = raw.Trim();
+        int commentIdx = -1;
+        bool inQuotes = false;
+        for (int i = 0; i < trimmed.Length; i++)
+        {
+            if (trimmed[i] == '"' && (i == 0 || trimmed[i - 1] != '\\'))
+            {
+                inQuotes = !inQuotes;
+            }
+            else if (trimmed[i] == '#' && !inQuotes)
+            {
+                commentIdx = i;
+                break;
+            }
+        }
+
+        if (commentIdx >= 0)
+        {
+            trimmed = trimmed[..commentIdx].Trim();
+        }
+
+        if (trimmed.Length >= 2 && ((trimmed[0] == '"' && trimmed[^1] == '"') || (trimmed[0] == '\'' && trimmed[^1] == '\'')))
+        {
+            return trimmed[1..^1].Trim();
+        }
+
+        return trimmed;
     }
 
     /// <summary>
@@ -127,7 +283,17 @@ public sealed class CodexAgentAdapter(
             AgentReasoningEffort? defaultEffort = item.TryGetProperty("defaultReasoningEffort", out JsonElement defProp) && defProp.ValueKind == JsonValueKind.String
                 ? ParseReasoningEffort(defProp.GetString())
                 : null;
-            models.Add(new AgentRuntimeModelInfo(id, displayName, description, efforts, defaultEffort));
+            bool isDefault = item.TryGetProperty("isDefault", out JsonElement isDefaultProp)
+                && isDefaultProp.ValueKind == JsonValueKind.True;
+            AgentRuntimeModelInfo parsedModel = new(id, displayName, description, efforts, defaultEffort);
+            if (isDefault)
+            {
+                models.Insert(0, parsedModel);
+            }
+            else
+            {
+                models.Add(parsedModel);
+            }
         }
 
         return models;
