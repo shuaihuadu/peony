@@ -240,6 +240,7 @@ export interface UiDictionary {
         navProfile: string;
         navAgents: string;
         navModels: string;
+        navUsage: string;
         navSafety: string;
         navOther: string;
         defaultWorkspaceUnset: string;
@@ -544,6 +545,7 @@ export const resources: Record<AppLocale, UiDictionary> = {
             navProfile: "个人设置",
             navAgents: "智能体",
             navModels: "AI模型",
+            navUsage: "Token 用量",
             navSafety: "文件安全",
             navOther: "系统设置",
             defaultWorkspaceUnset: "尚未设置默认工作区",
@@ -855,6 +857,7 @@ export const resources: Record<AppLocale, UiDictionary> = {
             title: "Settings",
             navProfile: "Personal Settings",
             navAgents: "Agents",
+            navUsage: "Token Usage",
             navModels: "AI Models",
             navSafety: "File Safety",
             navOther: "System Settings",

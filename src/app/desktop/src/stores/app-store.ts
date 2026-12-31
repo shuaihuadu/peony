@@ -4,7 +4,7 @@ import type { AppLocale } from "../shared/i18n/resources";
 export type PrimaryView = "home" | "skills" | "schedules" | "settings";
 export type SkillsSection = "skills" | "paths" | "tools" | "mcp" | "connectors";
 export type SchedulesSection = "all" | "active" | "paused" | "history";
-export type SettingsSection = "profile" | "agents" | "models" | "connection";
+export type SettingsSection = "profile" | "agents" | "models" | "usage" | "connection";
 export type DrawerTab = "artifacts" | "changes";
 
 export interface GlobalNotice {

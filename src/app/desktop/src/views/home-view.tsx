@@ -1,12 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { keepPreviousData, skipToken, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowUp, BotPlus, ChevronLeft, ChevronRight, Plus, Search, Square, X } from "lucide-react";
+import { ArrowUp, BotPlus, ChevronLeft, ChevronRight, Copy, Download, Plus, Search, Square, X } from "lucide-react";
 import { AgentIcon } from "../components/agent-icon";
 import { ResponseMarkdown } from "../components/response-markdown";
 import { AnimatedLogo } from "../components/ui/animated-logo";
 import { Loading } from "../components/ui/loading";
 import { resources } from "../shared/i18n/resources";
 import { viewCopy } from "../shared/i18n/view-copy";
+import {
+    formatConversationMarkdown,
+    sanitizeFileName,
+    saveTextWithFallback,
+} from "./export-helpers";
 import {
     hostClient,
     HostRequestError,
@@ -1398,6 +1403,90 @@ export function HomeView() {
                     </div>
 
                     <div className="row-actions">
+                        {activeTask && turns.length > 0 && (
+                            <>
+                                <button
+                                    className="drawer-toggle-btn"
+                                    type="button"
+                                    title={locale === "zh-CN" ? "复制整段会话为 Markdown" : "Copy conversation as Markdown"}
+                                    onClick={() => {
+                                        const normalizedAgentId =
+                                            activeTask.agentId === "peony"
+                                                ? "peony-agent"
+                                                : activeTask.agentId;
+                                        const taskAgent = allAgents.find((a) => a.id === normalizedAgentId);
+                                        const md = formatConversationMarkdown({
+                                            title: activeTask.title,
+                                            agentName: taskAgent?.name ?? activeTask.agentId,
+                                            folderName: activeFolder?.name,
+                                            turns,
+                                            locale,
+                                        });
+                                        void navigator.clipboard
+                                            .writeText(md)
+                                            .then(() =>
+                                                showToast(
+                                                    locale === "zh-CN"
+                                                        ? "已复制整段会话（Markdown）"
+                                                        : "Conversation copied as Markdown",
+                                                ),
+                                            )
+                                            .catch(() =>
+                                                showToast(
+                                                    locale === "zh-CN" ? "复制失败" : "Copy failed",
+                                                ),
+                                            );
+                                    }}
+                                >
+                                    <Copy size={13} aria-hidden="true" />
+                                    <span>{locale === "zh-CN" ? "复制会话" : "Copy"}</span>
+                                </button>
+                                <button
+                                    className="drawer-toggle-btn"
+                                    type="button"
+                                    title={locale === "zh-CN" ? "导出会话为 Markdown 文件" : "Export conversation as Markdown file"}
+                                    onClick={() => {
+                                        const normalizedAgentId =
+                                            activeTask.agentId === "peony"
+                                                ? "peony-agent"
+                                                : activeTask.agentId;
+                                        const taskAgent = allAgents.find((a) => a.id === normalizedAgentId);
+                                        const md = formatConversationMarkdown({
+                                            title: activeTask.title,
+                                            agentName: taskAgent?.name ?? activeTask.agentId,
+                                            folderName: activeFolder?.name,
+                                            turns,
+                                            locale,
+                                        });
+                                        const fileName = `${sanitizeFileName(activeTask.title, "conversation")}.md`;
+                                        void saveTextWithFallback({
+                                            defaultFileName: fileName,
+                                            content: md,
+                                            title: locale === "zh-CN" ? "导出对话为 Markdown" : "Export conversation",
+                                            mimeType: "text/markdown;charset=utf-8",
+                                            filters: [{ name: "Markdown", extensions: ["md"] }],
+                                        })
+                                            .then((saved) => {
+                                                if (saved) {
+                                                    showToast(
+                                                        locale === "zh-CN"
+                                                            ? "已导出 Markdown 对话记录"
+                                                            : "Conversation exported to Markdown",
+                                                    );
+                                                }
+                                            })
+                                            .catch(() =>
+                                                showToast(
+                                                    locale === "zh-CN" ? "导出失败" : "Export failed",
+                                                ),
+                                            );
+                                    }}
+                                >
+                                    <Download size={13} aria-hidden="true" />
+                                    <span>{locale === "zh-CN" ? "导出 MD" : "Export MD"}</span>
+                                </button>
+                            </>
+                        )}
                         {hasTaskWorkspace && (
                             <button
                                 className={`drawer-toggle-btn ${drawerVisible ? "active" : ""}`}

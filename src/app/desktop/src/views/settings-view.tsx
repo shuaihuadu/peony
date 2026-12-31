@@ -17,6 +17,7 @@ import {
 import { useAppStore, type SettingsSection } from "../stores/app-store";
 import type { LocalService } from "../shared/network/use-local-service";
 import { OtherSettingsSection } from "./other-settings-section";
+import { UsageStatsCard } from "./usage-stats-card";
 
 const PALETTE = [
     "#5a45c6",
@@ -249,6 +250,7 @@ export function SettingsView({ service }: { service: LocalService }) {
         { id: "profile", label: t.settings.navProfile },
         { id: "agents", label: t.settings.navAgents },
         { id: "models", label: t.settings.navModels },
+        { id: "usage", label: t.settings.navUsage },
         { id: "connection", label: t.settings.navOther },
     ];
 
@@ -753,6 +755,13 @@ export function SettingsView({ service }: { service: LocalService }) {
 
             <div className="page-scroll">
                 <div className="page-container">
+                    {settingsSection === "usage" && (
+                        <UsageStatsCard
+                            locale={locale}
+                            adapters={adapters}
+                            showToast={showToast}
+                        />
+                    )}
                     {settingsSection === "connection" && (
                         <OtherSettingsSection
                             locale={locale}

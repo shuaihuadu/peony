@@ -453,6 +453,37 @@ const registerIpcHandlers = (): void => {
     );
 
     ipcMain.handle(
+        "peonyai:save-text-file",
+        async (
+            _event,
+            payload: {
+                defaultFileName: string;
+                content: string;
+                title?: string;
+                filters?: Array<{ name: string; extensions: string[] }>;
+            },
+        ): Promise<string | null> => {
+            if (!payload || typeof payload.content !== "string") {
+                return null;
+            }
+            const defaultName =
+                typeof payload.defaultFileName === "string" && payload.defaultFileName.trim()
+                    ? payload.defaultFileName.trim()
+                    : "export.txt";
+            const result = await dialog.showSaveDialog({
+                title: payload.title,
+                defaultPath: join(app.getPath("downloads"), defaultName),
+                filters: payload.filters,
+            });
+            if (result.canceled || !result.filePath) {
+                return null;
+            }
+            writeFileSync(result.filePath, payload.content, "utf8");
+            return result.filePath;
+        },
+    );
+
+    ipcMain.handle(
         "peonyai:open-task-artifact",
         async (_event, taskId: string, artifactId: string): Promise<boolean> => {
             if (typeof taskId !== "string" || typeof artifactId !== "string" || !taskId || !artifactId) return false;

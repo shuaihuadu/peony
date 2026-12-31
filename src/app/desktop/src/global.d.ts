@@ -44,6 +44,12 @@ export interface PeonyAIDesktopApi {
     mimeType: string;
     fileName?: string;
   }) => Promise<string | null>;
+  saveTextFile?: (payload: {
+    defaultFileName: string;
+    content: string;
+    title?: string;
+    filters?: Array<{ name: string; extensions: string[] }>;
+  }) => Promise<string | null>;
   getPathForFile?: (file: File) => string;
   selectPath: (options?: {
     mode?: "file" | "directory" | "any";

@@ -33,6 +33,13 @@ const api = {
         fileName?: string;
     }): Promise<string | null> =>
         ipcRenderer.invoke("peonyai:save-pasted-image", payload),
+    saveTextFile: (payload: {
+        defaultFileName: string;
+        content: string;
+        title?: string;
+        filters?: Array<{ name: string; extensions: string[] }>;
+    }): Promise<string | null> =>
+        ipcRenderer.invoke("peonyai:save-text-file", payload),
     getPathForFile: (file: File): string => {
         try {
             return webUtils.getPathForFile(file);

@@ -1,10 +1,12 @@
 import { useQuery } from "@tanstack/react-query";
+import { Download } from "lucide-react";
 import { useState } from "react";
 import type { AppLocale } from "../shared/i18n/resources";
 import {
     hostClient,
     type RegisteredAgentStatus,
 } from "../shared/network/host-client";
+import { formatUsageCsv, saveTextWithFallback } from "./export-helpers";
 
 const usageCopy = {
     "zh-CN": {
@@ -14,6 +16,10 @@ const usageCopy = {
         range7d: "近 7 天",
         range30d: "近 30 天",
         rangeAll: "全部",
+        exportCsv: "导出 CSV",
+        exportSuccess: "已导出 Token 用量 CSV",
+        exportFailed: "导出 CSV 失败",
+        dailyTrend: "按日趋势",
         totalTokens: "总 Token",
         inputTokens: "输入 Token",
         outputTokens: "输出 Token",
@@ -34,6 +40,10 @@ const usageCopy = {
         range7d: "7 days",
         range30d: "30 days",
         rangeAll: "All time",
+        exportCsv: "Export CSV",
+        exportSuccess: "Token usage exported to CSV",
+        exportFailed: "Failed to export CSV",
+        dailyTrend: "Daily trend",
         totalTokens: "Total tokens",
         inputTokens: "Input tokens",
         outputTokens: "Output tokens",
@@ -54,9 +64,10 @@ type UsageWindow = 1 | 7 | 30 | null;
 interface UsageStatsCardProps {
     locale: AppLocale;
     adapters: ReadonlyArray<RegisteredAgentStatus>;
+    showToast?: (message: string) => void;
 }
 
-export function UsageStatsCard({ locale, adapters }: UsageStatsCardProps) {
+export function UsageStatsCard({ locale, adapters, showToast }: UsageStatsCardProps) {
     const text = usageCopy[locale];
     const [days, setDays] = useState<UsageWindow>(30);
     const fmt = new Intl.NumberFormat(locale);
@@ -79,6 +90,11 @@ export function UsageStatsCard({ locale, adapters }: UsageStatsCardProps) {
         { value: null, label: text.rangeAll },
     ];
 
+    const dailyPoints = summary?.daily ?? [];
+    const maxDailyTokens = Math.max(
+        1,
+        ...dailyPoints.map((point) => point.totalTokens),
+    );
     const maxAgentTokens = Math.max(
         1,
         ...(summary?.byAgent.map((item) => item.totalTokens) ?? [0]),
@@ -88,28 +104,63 @@ export function UsageStatsCard({ locale, adapters }: UsageStatsCardProps) {
         ...(summary?.byModel.map((item) => item.totalTokens) ?? [0]),
     );
 
+    const handleExportCsv = async () => {
+        if (!summary || summary.runCount === 0) return;
+        try {
+            const csv = formatUsageCsv(summary, agentNames);
+            const rangeTag = days === null ? "all" : `${days}d`;
+            const today = new Date().toISOString().slice(0, 10);
+            const saved = await saveTextWithFallback({
+                defaultFileName: `peony-token-usage-${rangeTag}-${today}.csv`,
+                content: csv,
+                title: text.exportCsv,
+                mimeType: "text/csv;charset=utf-8",
+                filters: [{ name: "CSV", extensions: ["csv"] }],
+            });
+            if (saved) {
+                showToast?.(text.exportSuccess);
+            }
+        } catch {
+            showToast?.(text.exportFailed);
+        }
+    };
+
     return (
-        <div className="studio-group other-section-card">
-            <div className="other-card-head">
-                <div className="other-card-title-wrap">
-                    <h3>{text.title}</h3>
-                    <p className="other-card-desc">{text.desc}</p>
+        <>
+            <div className="page-section-head">
+                <div>
+                    <h2>{text.title}</h2>
+                    <p>{text.desc}</p>
                 </div>
-                <div className="usage-range-tabs" role="tablist">
-                    {ranges.map((r) => (
+                <div className="usage-head-controls">
+                    <div className="usage-range-tabs" role="tablist">
+                        {ranges.map((r) => (
+                            <button
+                                key={String(r.value)}
+                                type="button"
+                                role="tab"
+                                aria-selected={days === r.value}
+                                className={`usage-range-tab ${days === r.value ? "active" : ""}`}
+                                onClick={() => setDays(r.value)}
+                            >
+                                {r.label}
+                            </button>
+                        ))}
+                    </div>
+                    {summary && summary.runCount > 0 && (
                         <button
-                            key={String(r.value)}
                             type="button"
-                            role="tab"
-                            aria-selected={days === r.value}
-                            className={`usage-range-tab ${days === r.value ? "active" : ""}`}
-                            onClick={() => setDays(r.value)}
+                            className="btn-secondary usage-export-btn"
+                            onClick={() => void handleExportCsv()}
                         >
-                            {r.label}
+                            <Download size={13} aria-hidden="true" />
+                            <span>{text.exportCsv}</span>
                         </button>
-                    ))}
+                    )}
                 </div>
             </div>
+
+            <div className="studio-group other-section-card">
 
             {!summary || summary.runCount === 0 ? (
                 <p className="other-logs-empty">{text.empty}</p>
@@ -149,6 +200,46 @@ export function UsageStatsCard({ locale, adapters }: UsageStatsCardProps) {
                             </span>
                         </div>
                     </div>
+
+                    {dailyPoints.length > 0 && (
+                        <div className="usage-daily-section">
+                            <div className="usage-daily-head">
+                                <h4 className="usage-breakdown-title">{text.dailyTrend}</h4>
+                                <span className="usage-kpi-sub">
+                                    {dailyPoints.length === 1
+                                        ? dailyPoints[0].date
+                                        : `${dailyPoints[0].date} — ${dailyPoints[dailyPoints.length - 1].date}`}
+                                </span>
+                            </div>
+                            <div className="usage-daily-chart" role="img" aria-label={text.dailyTrend}>
+                                {dailyPoints.map((point) => {
+                                    const heightPct =
+                                        point.totalTokens > 0
+                                            ? Math.max(8, Math.round((point.totalTokens / maxDailyTokens) * 100))
+                                            : 4;
+                                    return (
+                                        <div
+                                            key={point.date}
+                                            className="usage-daily-col"
+                                            title={`${point.date} · ${fmt.format(point.totalTokens)} tokens · ${text.runSuffix(point.runCount)}`}
+                                        >
+                                            <div className="usage-daily-bar-wrap">
+                                                <div
+                                                    className="usage-daily-bar"
+                                                    style={{ height: `${heightPct}%` }}
+                                                />
+                                            </div>
+                                            {dailyPoints.length <= 10 && (
+                                                <span className="usage-daily-label">
+                                                    {point.date.slice(5)}
+                                                </span>
+                                            )}
+                                        </div>
+                                    );
+                                })}
+                            </div>
+                        </div>
+                    )}
 
                     <div className="usage-breakdown-grid">
                         <div className="usage-breakdown-col">
@@ -205,6 +296,7 @@ export function UsageStatsCard({ locale, adapters }: UsageStatsCardProps) {
                     </div>
                 </>
             )}
-        </div>
+            </div>
+        </>
     );
 }

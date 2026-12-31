@@ -7,7 +7,6 @@ import {
     type RegisteredAgentStatus,
 } from "../shared/network/host-client";
 import type { LocalService } from "../shared/network/use-local-service";
-import { UsageStatsCard } from "./usage-stats-card";
 
 const closeToTrayStorageKey = "peony.closeToTray.v1";
 
@@ -492,8 +491,6 @@ export function OtherSettingsSection({
                     )}
                 </div>
             </div>
-
-            <UsageStatsCard locale={locale} adapters={adapters} />
 
             <div className="studio-group other-section-card">
                 <div className="other-card-head">
