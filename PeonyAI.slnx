@@ -43,11 +43,14 @@
         <Project Path="src/core/PeonyAI.AgentClientProtocol/PeonyAI.AgentClientProtocol.csproj" />
     </Folder>
     <Folder Name="/src/core/integrated-agent/">
-        <Project Path="src/core/integrated-agent/PeonyAI.Antigravity/PeonyAI.Antigravity.csproj" />
-        <Project Path="src/core/integrated-agent/PeonyAI.ClaudeCode/PeonyAI.ClaudeCode.csproj" />
-        <Project Path="src/core/integrated-agent/PeonyAI.Codex/PeonyAI.Codex.csproj" />
-        <Project Path="src/core/integrated-agent/PeonyAI.GithubCopilot/PeonyAI.GithubCopilot.csproj" />
-        <Project Path="src/core/integrated-agent/PeonyAI.PiAgent/PeonyAI.PiAgent.csproj" />
+        <Project Path="src/core/integrated-agent/PeonyAI.Agents.Antigravity/PeonyAI.Agents.Antigravity.csproj" />
+        <Project Path="src/core/integrated-agent/PeonyAI.Agents.ClaudeCode/PeonyAI.Agents.ClaudeCode.csproj" />
+        <Project Path="src/core/integrated-agent/PeonyAI.Agents.Codex/PeonyAI.Agents.Codex.csproj" />
+        <Project Path="src/core/integrated-agent/PeonyAI.Agents.GithubCopilot/PeonyAI.Agents.GithubCopilot.csproj" />
+        <Project Path="src/core/integrated-agent/PeonyAI.Agents.PiAgent/PeonyAI.Agents.PiAgent.csproj" />
+    </Folder>
+    <Folder Name="/src/core/integrated-channel/">
+        <Project Path="src/core/integrated-channel/PeonyAI.Channels.Slack/PeonyAI.Channels.Slack.csproj" />
     </Folder>
     <Folder Name="/src/providers/persistence/">
         <Project Path="src/providers/persistence/PeonyAI.Migrator/PeonyAI.Migrator.csproj" />

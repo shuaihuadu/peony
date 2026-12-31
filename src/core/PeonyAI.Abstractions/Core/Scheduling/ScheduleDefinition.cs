@@ -15,6 +15,8 @@ namespace PeonyAI;
 /// <param name="LastRunSummary">获取最近一次执行摘要。</param>
 /// <param name="UpdatedAt">获取最后更新时间。</param>
 /// <param name="TimeZoneId">获取可选的 IANA 时区标识（例如 <c>Asia/Shanghai</c>、<c>America/New_York</c>）；为空时跟随系统本机时区。</param>
+/// <param name="NotificationChannelIds">获取定时任务执行后要推送结果的消息通道标识列表。</param>
+/// <param name="NotifyOn">获取触发外部消息推送的条件。</param>
 public sealed record ScheduleDefinition(
     string Id,
     string Name,
@@ -25,4 +27,6 @@ public sealed record ScheduleDefinition(
     bool Enabled,
     string? LastRunSummary,
     DateTimeOffset UpdatedAt,
-    string? TimeZoneId = null);
+    string? TimeZoneId = null,
+    IReadOnlyList<string>? NotificationChannelIds = null,
+    ScheduleNotifyCondition NotifyOn = ScheduleNotifyCondition.Never);

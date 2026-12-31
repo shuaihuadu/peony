@@ -42,11 +42,11 @@ flowchart TB
     end
 
     subgraph Runtimes["可插拔外部 Agent 运行时适配器"]
-        Codex["PeonyAI.Codex"]
-        Claude["PeonyAI.ClaudeCode"]
-        Copilot["PeonyAI.GithubCopilot"]
-        Pi["PeonyAI.PiAgent"]
-        Antigravity["PeonyAI.Antigravity"]
+        Codex["PeonyAI.Agents.Codex"]
+        Claude["PeonyAI.Agents.ClaudeCode"]
+        Copilot["PeonyAI.Agents.GithubCopilot"]
+        Pi["PeonyAI.Agents.PiAgent"]
+        Antigravity["PeonyAI.Agents.Antigravity"]
         Future["PeonyAI.XXXXX"]
     end
 
@@ -70,11 +70,11 @@ src/core/
 ├── PeonyAI/                    # 核心服务类库：MAF Peony Agent、模型 Provider、自定义 Agent、定时调度、持久化装配
 ├── PeonyAI.AgentClientProtocol/  # 共享 Agent Client Protocol 支持
 └── integrated-agent/           # 外部运行时适配器
-    ├── PeonyAI.Antigravity/
-    ├── PeonyAI.ClaudeCode/
-    ├── PeonyAI.Codex/
-    ├── PeonyAI.GithubCopilot/
-    └── PeonyAI.PiAgent/
+    ├── PeonyAI.Agents.Antigravity/
+    ├── PeonyAI.Agents.ClaudeCode/
+    ├── PeonyAI.Agents.Codex/
+    ├── PeonyAI.Agents.GithubCopilot/
+    └── PeonyAI.Agents.PiAgent/
 
 src/providers/persistence/      # EF Core 共享仓储与数据库 Provider
 ├── PeonyAI.Migrator/           # 一次性数据库迁移与种子入口

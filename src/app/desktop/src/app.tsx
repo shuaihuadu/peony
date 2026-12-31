@@ -56,10 +56,27 @@ export function App() {
     const syncSecrets = async () => {
       try {
         const secrets = await window.peonyai?.loadAllSecrets?.() ?? {};
+        const channelSecretsByChannel = new Map<string, Record<string, string>>();
         for (const [key, value] of Object.entries(secrets)) {
-          if (active && key.startsWith("model:") && value) {
+          if (!active || !value) continue;
+          if (key.startsWith("model:")) {
             const providerId = key.slice("model:".length);
             await hostClient.setModelSecret(providerId, value);
+          } else if (key.startsWith("channel:")) {
+            const rest = key.slice("channel:".length);
+            const sep = rest.indexOf(":");
+            if (sep > 0 && sep < rest.length - 1) {
+              const channelId = rest.slice(0, sep);
+              const fieldKey = rest.slice(sep + 1);
+              const bucket = channelSecretsByChannel.get(channelId) ?? {};
+              bucket[fieldKey] = value;
+              channelSecretsByChannel.set(channelId, bucket);
+            }
+          }
+        }
+        for (const [channelId, bucket] of channelSecretsByChannel.entries()) {
+          if (active) {
+            await hostClient.setChannelSecrets(channelId, bucket);
           }
         }
       } catch {

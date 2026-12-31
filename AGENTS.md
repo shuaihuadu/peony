@@ -34,11 +34,13 @@ src/
     ├── PeonyAI/                # 核心类库：MAF 内置 Peony Agent、模型 Provider、定时调度、持久化装配
     ├── PeonyAI.AgentClientProtocol/  # 共享 Agent Client Protocol 支持
     ├── integrated-agent/       # 外部运行时适配器
-    │   ├── PeonyAI.Antigravity/
-    │   ├── PeonyAI.ClaudeCode/
-    │   ├── PeonyAI.Codex/
-    │   ├── PeonyAI.GithubCopilot/
-    │   └── PeonyAI.PiAgent/
+    │   ├── PeonyAI.Agents.Antigravity/
+    │   ├── PeonyAI.Agents.ClaudeCode/
+    │   ├── PeonyAI.Agents.Codex/
+    │   ├── PeonyAI.Agents.GithubCopilot/
+    │   └── PeonyAI.Agents.PiAgent/
+    └── integrated-channel/     # 可插拔消息通道插件
+        └── PeonyAI.Channels.Slack/
 └── providers/
     └── persistence/            # EF Core 共享仓储与数据库 Provider（通过 PeonyAI 组装工程 PrivateAssets="compile" 隔离）
         ├── PeonyAI.Migrator/   # 一次性数据库迁移与种子入口
@@ -52,7 +54,7 @@ src/
 
 - **API 与核心隔离**：`PeonyAI.Api` 引用 `PeonyAI` 并装配外部运行时适配器；`PeonyAI` 不反向引用 API 或外部适配器，也不依赖 ASP.NET Core。HTTP 请求 DTO、Controller 与协议兼容响应桥接只放在 API 项目。
 - **持久化装配**：`PeonyAI` 的业务服务依赖 `PeonyAI.Abstractions` 中的持久化契约；仅装配代码通过 `UsePersistence()` 按配置选择 SQLite、PostgreSQL 或 SQL Server。核心项目对这三个 Provider 的引用均标记 `PrivateAssets="compile"`，不向宿主传递具体 Provider 的编译引用。
-- **单向依赖**：外部运行时适配器（`PeonyAI.Codex`、`PeonyAI.ClaudeCode`、`PeonyAI.GithubCopilot`、`PeonyAI.PiAgent`、`PeonyAI.Antigravity` 等）只能引用 `PeonyAI.Abstractions`，禁止反向引用 `PeonyAI` 或互相引用。
+- **单向依赖**：外部运行时适配器（`PeonyAI.Agents.*`）与消息通道插件（`PeonyAI.Channels.*`）只能引用 `PeonyAI.Abstractions`，禁止反向引用 `PeonyAI` 或互相引用。
 - **MAF 隔离**：`Microsoft.Agents.AI.*` 仅存在于 `PeonyAI` 内置 Agent 模块，不泄漏到 `PeonyAI.Abstractions` 或外部适配器。
 - **进程与安全边界**：内嵌本地宿主仅监听 `127.0.0.1` 随机端口并校验 `X-PeonyAI-Token`；Electron 保持 `contextIsolation: true`、`nodeIntegration: false`、`sandbox: true`。
 - **原型隔离**：`prototypes/` 仅用于交互与视觉评审，产品代码不得引用 `prototypes/*`。

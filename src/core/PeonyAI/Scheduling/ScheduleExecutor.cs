@@ -15,6 +15,7 @@ namespace PeonyAI;
 /// <param name="schedules">定时计划仓储。</param>
 /// <param name="coordinator">任务执行与事件持久化协调器。</param>
 /// <param name="logger">记录无法启动的定时任务。</param>
+/// <param name="notificationDispatcher">可选的外部消息通道通知分发器。</param>
 public sealed class ScheduleExecutor(
     IFolderRepository folders,
     AgentResolver agentResolver,
@@ -22,7 +23,8 @@ public sealed class ScheduleExecutor(
     ITaskRepository tasks,
     IScheduleRepository schedules,
     TaskExecutionCoordinator coordinator,
-    ILogger<ScheduleExecutor> logger)
+    ILogger<ScheduleExecutor> logger,
+    OutboundNotificationDispatcher? notificationDispatcher = null)
 {
     private readonly ConcurrentDictionary<Guid, ScheduleRunRecord> _activeRuns = new();
 
@@ -35,9 +37,11 @@ public sealed class ScheduleExecutor(
     /// <param name="tasks">任务仓储。</param>
     /// <param name="schedules">定时计划仓储。</param>
     /// <param name="coordinator">任务执行与事件持久化协调器。</param>
+    /// <param name="notificationDispatcher">可选的外部消息通道通知分发器。</param>
     public ScheduleExecutor(IFolderRepository folders, AgentResolver agentResolver, IProfileRepository profileRepository,
-        ITaskRepository tasks, IScheduleRepository schedules, TaskExecutionCoordinator coordinator)
-        : this(folders, agentResolver, profileRepository, tasks, schedules, coordinator, NullLogger<ScheduleExecutor>.Instance)
+        ITaskRepository tasks, IScheduleRepository schedules, TaskExecutionCoordinator coordinator,
+        OutboundNotificationDispatcher? notificationDispatcher = null)
+        : this(folders, agentResolver, profileRepository, tasks, schedules, coordinator, NullLogger<ScheduleExecutor>.Instance, notificationDispatcher)
     {
     }
 
@@ -68,7 +72,7 @@ public sealed class ScheduleExecutor(
         if (folder is null || !Directory.Exists(folder.Path))
         {
             return await this.RecordStartFailureAsync(
-                schedule.Id,
+                schedule,
                 "folder_unavailable",
                 "Target folder does not exist.",
                 cancellationToken).ConfigureAwait(false);
@@ -78,7 +82,7 @@ public sealed class ScheduleExecutor(
         if (adapter is null)
         {
             return await this.RecordStartFailureAsync(
-                schedule.Id,
+                schedule,
                 "agent_unavailable",
                 $"Agent '{schedule.AgentId}' is not available.",
                 cancellationToken).ConfigureAwait(false);
@@ -117,7 +121,13 @@ public sealed class ScheduleExecutor(
             string status = taskStatus == "completed" ? "success" : taskStatus;
             string summary = status == "success" ? BuildSummary(output.ToString()) : errorMessage ?? "Execution failed.";
             ScheduleRunRecord completed = run with { Status = status, Summary = summary, ExecutedAt = DateTimeOffset.UtcNow };
-            return await schedules.RecordScheduleRunAsync(completed, summary, completed.ExecutedAt, CancellationToken.None).ConfigureAwait(false);
+            ScheduleRunRecord saved = await schedules.RecordScheduleRunAsync(completed, summary, completed.ExecutedAt, CancellationToken.None).ConfigureAwait(false);
+            if (notificationDispatcher is not null)
+            {
+                await notificationDispatcher.DispatchScheduleResultAsync(schedule, saved, CancellationToken.None).ConfigureAwait(false);
+            }
+
+            return saved;
         }
         finally
         {
@@ -126,11 +136,16 @@ public sealed class ScheduleExecutor(
     }
 
     private async Task<ScheduleRunRecord> RecordStartFailureAsync(
-        string scheduleId, string reason, string summary, CancellationToken cancellationToken = default)
+        ScheduleDefinition schedule, string reason, string summary, CancellationToken cancellationToken = default)
     {
-        ScheduleRunRecord run = new(NewRunId(), scheduleId, "failed", summary, DateTimeOffset.UtcNow);
+        ScheduleRunRecord run = new(NewRunId(), schedule.Id, "failed", summary, DateTimeOffset.UtcNow);
         ScheduleRunRecord saved = await schedules.RecordScheduleRunAsync(run, summary, run.ExecutedAt, cancellationToken).ConfigureAwait(false);
-        logger.LogWarning("Schedule {ScheduleId} could not start: {Reason}.", scheduleId, reason);
+        logger.LogWarning("Schedule {ScheduleId} could not start: {Reason}.", schedule.Id, reason);
+        if (notificationDispatcher is not null)
+        {
+            await notificationDispatcher.DispatchScheduleResultAsync(schedule, saved, CancellationToken.None).ConfigureAwait(false);
+        }
+
         return saved;
     }
 

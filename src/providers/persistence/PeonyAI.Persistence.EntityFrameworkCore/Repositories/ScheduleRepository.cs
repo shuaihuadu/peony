@@ -25,6 +25,10 @@ internal sealed class ScheduleRepository(IPeonyAIDbContextFactory dbContextFacto
             Id = schedule.Id, Name = schedule.Name, AgentId = schedule.AgentId, FolderId = schedule.FolderId,
             Prompt = schedule.Prompt, Enabled = schedule.Enabled, LastRunSummary = schedule.LastRunSummary, UpdatedAt = DateTimeOffset.UtcNow,
             TimeZoneId = schedule.TimeZoneId,
+            NotificationChannelIdsJson = schedule.NotificationChannelIds is { Count: > 0 }
+                ? JsonSerializer.Serialize(schedule.NotificationChannelIds.Where(static id => !string.IsNullOrWhiteSpace(id)).Distinct(StringComparer.Ordinal).ToArray(), JsonDefaults.Web)
+                : null,
+            NotifyOn = schedule.NotifyOn,
             TriggerKind = schedule.Trigger.Kind,
             TriggerTime = schedule.Trigger.Time,
             TriggerDate = schedule.Trigger.Date,
@@ -83,7 +87,10 @@ internal sealed class ScheduleRepository(IPeonyAIDbContextFactory dbContextFacto
             : null;
         ScheduleTrigger trigger = new(entity.TriggerKind, entity.TriggerTime, entity.TriggerDate, weekdays,
             entity.TriggerDayOfMonth, entity.TriggerStartAt, entity.TriggerIntervalMinutes);
-        return new(entity.Id, entity.Name, trigger, entity.AgentId, entity.FolderId, entity.Prompt, entity.Enabled, entity.LastRunSummary, entity.UpdatedAt, entity.TimeZoneId);
+        string[]? notificationChannelIds = string.IsNullOrWhiteSpace(entity.NotificationChannelIdsJson)
+            ? null
+            : JsonSerializer.Deserialize<string[]>(entity.NotificationChannelIdsJson, JsonDefaults.Web);
+        return new(entity.Id, entity.Name, trigger, entity.AgentId, entity.FolderId, entity.Prompt, entity.Enabled, entity.LastRunSummary, entity.UpdatedAt, entity.TimeZoneId, notificationChannelIds, entity.NotifyOn);
     }
 
     private static ScheduleRunRecord ToModel(ScheduleRunEntity entity) => new(entity.Id, entity.ScheduleId, entity.Status, entity.Summary, entity.ExecutedAt, entity.TaskId);

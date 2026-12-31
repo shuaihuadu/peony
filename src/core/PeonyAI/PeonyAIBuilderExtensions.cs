@@ -94,6 +94,13 @@ public static class PeonyAIBuilderExtensions
         services.AddSingleton<IWorkspaceSearchSource, ArtifactSearchSource>();
         services.AddSingleton<IWorkspaceSearchSource, ScheduleSearchSource>();
         services.AddSingleton<WorkspaceSearchService>();
+        services.AddSingleton<IChannelSecretStore, InMemoryChannelSecretStore>();
+        services.AddSingleton<ChannelRegistry>();
+        services.AddSingleton<OutboundNotificationDispatcher>();
+        services.AddSingleton<ChannelSessionRouter>();
+        services.AddSingleton<ChannelConnectionHostedService>();
+        services.AddHostedService(sp => sp.GetRequiredService<ChannelConnectionHostedService>());
+        services.AddSingleton<ChannelService>();
         return services;
     }
 

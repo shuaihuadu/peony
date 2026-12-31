@@ -25,6 +25,8 @@ internal static class EntityFrameworkServiceCollectionExtensions
         services.TryAddSingleton<IScheduleRepository, ScheduleRepository>();
         services.TryAddSingleton<IAppSettingsStore, AppSettingsStore>();
         services.TryAddSingleton<IUsageRepository, UsageRepository>();
+        services.TryAddSingleton<IChannelRepository, ChannelRepository>();
+        services.TryAddSingleton<IChannelBindingRepository, ChannelBindingRepository>();
         return services;
     }
 }

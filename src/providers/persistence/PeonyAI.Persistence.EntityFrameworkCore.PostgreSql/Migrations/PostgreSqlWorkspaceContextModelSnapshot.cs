@@ -16,7 +16,7 @@ partial class PostgreSqlWorkspaceContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261231064618_AddUsageRecords";
+    public override string LastMigrationId => "20261231110540_AddMessagingChannels";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -98,6 +98,141 @@ partial class PostgreSqlWorkspaceContextModelSnapshot : ModelSnapshot
                 b.ToTable("approvals", t =>
                     {
                         t.HasComment("任务审批记录");
+                    });
+            });
+
+        modelBuilder.Entity("PeonyAI.Persistence.EntityFrameworkCore.ChannelBindingEntity", b =>
+            {
+                b.Property<Guid>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("uuid")
+                    .HasColumnName("id")
+                    .HasComment("绑定标识");
+
+                b.Property<string>("AgentId")
+                    .IsRequired()
+                    .HasMaxLength(128)
+                    .HasColumnType("character varying(128)")
+                    .HasColumnName("agent_id")
+                    .HasComment("当前智能体标识");
+
+                b.Property<string>("ChannelId")
+                    .IsRequired()
+                    .HasMaxLength(128)
+                    .HasColumnType("character varying(128)")
+                    .HasColumnName("channel_id")
+                    .HasComment("所属通道标识");
+
+                b.Property<string>("ExternalChatId")
+                    .IsRequired()
+                    .HasMaxLength(256)
+                    .HasColumnType("character varying(256)")
+                    .HasColumnName("external_chat_id")
+                    .HasComment("外部会话标识");
+
+                b.Property<string>("ExternalThreadId")
+                    .IsRequired()
+                    .HasMaxLength(256)
+                    .HasColumnType("character varying(256)")
+                    .HasColumnName("external_thread_id")
+                    .HasComment("外部线程标识");
+
+                b.Property<Guid>("TaskId")
+                    .HasColumnType("uuid")
+                    .HasColumnName("task_id")
+                    .HasComment("关联任务标识");
+
+                b.Property<DateTimeOffset>("UpdatedAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("updated_at")
+                    .HasComment("更新时间");
+
+                b.HasKey("Id")
+                    .HasName("pk_channel_bindings");
+
+                b.HasIndex("ChannelId", "ExternalChatId", "ExternalThreadId")
+                    .IsUnique()
+                    .HasDatabaseName("ix_channel_bindings_channel_id_external_chat_id_external_threa");
+
+                b.ToTable("channel_bindings", t =>
+                    {
+                        t.HasComment("消息通道会话绑定");
+                    });
+            });
+
+        modelBuilder.Entity("PeonyAI.Persistence.EntityFrameworkCore.ChannelEntity", b =>
+            {
+                b.Property<string>("Id")
+                    .HasMaxLength(128)
+                    .HasColumnType("character varying(128)")
+                    .HasColumnName("id")
+                    .HasComment("通道标识");
+
+                b.Property<string>("AllowedUserIdsJson")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("allowed_user_ids_json")
+                    .HasComment("允许的用户白名单 JSON");
+
+                b.Property<string>("DefaultAgentId")
+                    .HasMaxLength(128)
+                    .HasColumnType("character varying(128)")
+                    .HasColumnName("default_agent_id")
+                    .HasComment("默认智能体标识");
+
+                b.Property<Guid?>("DefaultFolderId")
+                    .HasColumnType("uuid")
+                    .HasColumnName("default_folder_id")
+                    .HasComment("默认工作目录标识");
+
+                b.Property<bool>("EnableBidirectional")
+                    .HasColumnType("boolean")
+                    .HasColumnName("enable_bidirectional")
+                    .HasComment("是否启用双向操控");
+
+                b.Property<bool>("Enabled")
+                    .HasColumnType("boolean")
+                    .HasColumnName("enabled")
+                    .HasComment("是否启用");
+
+                b.Property<int>("ExecutionMode")
+                    .HasColumnType("integer")
+                    .HasColumnName("execution_mode")
+                    .HasComment("默认协作模式");
+
+                b.Property<string>("Name")
+                    .IsRequired()
+                    .HasMaxLength(200)
+                    .HasColumnType("character varying(200)")
+                    .HasColumnName("name")
+                    .HasComment("通道名称");
+
+                b.Property<string>("OptionsJson")
+                    .HasColumnType("text")
+                    .HasColumnName("options_json")
+                    .HasComment("非敏感扩展选项 JSON");
+
+                b.Property<string>("ProviderType")
+                    .IsRequired()
+                    .HasMaxLength(64)
+                    .HasColumnType("character varying(64)")
+                    .HasColumnName("provider_type")
+                    .HasComment("通道提供方类型");
+
+                b.Property<DateTimeOffset>("UpdatedAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("updated_at")
+                    .HasComment("更新时间");
+
+                b.HasKey("Id")
+                    .HasName("pk_channels");
+
+                b.HasIndex("ProviderType")
+                    .HasDatabaseName("ix_channels_provider_type");
+
+                b.ToTable("channels", t =>
+                    {
+                        t.HasComment("消息通道配置");
                     });
             });
 
@@ -342,6 +477,16 @@ partial class PostgreSqlWorkspaceContextModelSnapshot : ModelSnapshot
                     .HasColumnType("text")
                     .HasColumnName("name")
                     .HasComment("任务名称");
+
+                b.Property<string>("NotificationChannelIdsJson")
+                    .HasColumnType("text")
+                    .HasColumnName("notification_channel_ids_json")
+                    .HasComment("通知消息通道标识列表 JSON");
+
+                b.Property<int>("NotifyOn")
+                    .HasColumnType("integer")
+                    .HasColumnName("notify_on")
+                    .HasComment("通知触发条件");
 
                 b.Property<string>("Prompt")
                     .IsRequired()
@@ -796,6 +941,16 @@ partial class PostgreSqlWorkspaceContextModelSnapshot : ModelSnapshot
                     .OnDelete(DeleteBehavior.Cascade)
                     .IsRequired()
                     .HasConstraintName("fk_approvals_tasks_task_id");
+            });
+
+        modelBuilder.Entity("PeonyAI.Persistence.EntityFrameworkCore.ChannelBindingEntity", b =>
+            {
+                b.HasOne("PeonyAI.Persistence.EntityFrameworkCore.ChannelEntity", null)
+                    .WithMany()
+                    .HasForeignKey("ChannelId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired()
+                    .HasConstraintName("fk_channel_bindings_channels_channel_id");
             });
 
         modelBuilder.Entity("PeonyAI.Persistence.EntityFrameworkCore.FileChangeEntity", b =>

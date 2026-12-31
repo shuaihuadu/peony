@@ -24,6 +24,8 @@ public sealed class PostgreSqlWorkspaceContext(DbContextOptions<PostgreSqlWorksp
         modelBuilder.Entity<ScheduleRunEntity>().ToTable("schedule_runs");
         modelBuilder.Entity<AppSettingEntity>().ToTable("app_settings");
         modelBuilder.Entity<UsageRecordEntity>().ToTable("usage_records");
+        modelBuilder.Entity<ChannelEntity>().ToTable("channels");
+        modelBuilder.Entity<ChannelBindingEntity>().ToTable("channel_bindings");
         modelBuilder.Entity<ModelProviderEntity>().Property(row => row.Options).HasColumnType("jsonb");
         modelBuilder.Entity<UserDefinedAgentEntity>().Property(row => row.SkillIds).HasColumnType("jsonb");
         modelBuilder.Entity<TaskEventEntity>().Property(row => row.Payload).HasColumnType("jsonb");

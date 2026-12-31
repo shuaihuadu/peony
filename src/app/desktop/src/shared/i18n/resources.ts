@@ -492,7 +492,7 @@ export const resources: Record<AppLocale, UiDictionary> = {
                 "mcp.connection_timeout": "连接测试超时。请确认服务已启动且可以访问。",
             },
             mcpTesting: "正在测试…",
-            navConnectors: "外部连接",
+            navConnectors: "消息通道",
         },
         schedules: {
             title: "定时任务",
@@ -805,7 +805,7 @@ export const resources: Record<AppLocale, UiDictionary> = {
                 "mcp.connection_timeout": "The connection test timed out. Check that the service is running and reachable.",
             },
             mcpTesting: "Testing…",
-            navConnectors: "Connections",
+            navConnectors: "Channels",
         },
         schedules: {
             title: "Scheduled Tasks",

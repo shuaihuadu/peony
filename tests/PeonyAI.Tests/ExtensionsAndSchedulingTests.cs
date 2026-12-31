@@ -1,7 +1,7 @@
 // Copyright (c) ShuaiHua Du. All rights reserved.
 
-using PeonyAI.ClaudeCode;
-using PeonyAI.Codex;
+using PeonyAI.Agents.ClaudeCode;
+using PeonyAI.Agents.Codex;
 
 namespace PeonyAI.Tests;
 

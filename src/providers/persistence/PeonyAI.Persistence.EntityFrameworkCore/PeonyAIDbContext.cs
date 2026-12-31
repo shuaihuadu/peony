@@ -48,6 +48,12 @@ public abstract class PeonyAIDbContext(DbContextOptions options) : DbContext(opt
     /// <summary>获取 Token 用量统计记录集合。</summary>
     internal DbSet<UsageRecordEntity> UsageRecords => this.Set<UsageRecordEntity>();
 
+    /// <summary>获取消息通道配置集合。</summary>
+    internal DbSet<ChannelEntity> Channels => this.Set<ChannelEntity>();
+
+    /// <summary>获取消息通道会话绑定集合。</summary>
+    internal DbSet<ChannelBindingEntity> ChannelBindings => this.Set<ChannelBindingEntity>();
+
     /// <inheritdoc />
     protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
     {

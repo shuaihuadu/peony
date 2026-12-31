@@ -3,11 +3,11 @@
 using System.Text.Json;
 using Microsoft.Extensions.AI;
 using PeonyAI.AgentClientProtocol;
-using PeonyAI.ClaudeCode;
-using PeonyAI.Codex;
-using PeonyAI.GithubCopilot;
+using PeonyAI.Agents.ClaudeCode;
+using PeonyAI.Agents.Codex;
+using PeonyAI.Agents.GithubCopilot;
+using PeonyAI.Agents.PiAgent;
 using PeonyAI.Models;
-using PeonyAI.PiAgent;
 
 namespace PeonyAI.Tests;
 

@@ -163,11 +163,11 @@ Electron 发布与启动 `PeonyAI.Api` 宿主（Windows 可执行文件为 `Peon
 
 | 项目                    | 扩展方法                    | 是否有官方 .NET SDK           | 推荐协议与落地方式                                                                                               |
 | ----------------------- | --------------------------- | ----------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| `PeonyAI.GithubCopilot` | `AddPeonyAIGithubCopilot()` | 有（`Microsoft.Copilot.SDK`） | 集成官方 `Microsoft.Copilot.SDK`，显式通过 stdio 子进程启动 SDK 配套运行时，保留进程隔离、流式事件与工具审批     |
-| `PeonyAI.Codex`         | `AddPeonyAICodex()`         | 无（仅 TS SDK）               | 进程外子进程对接 `codex app-server`（JSON-RPC 2.0 over stdio，双向流式与审批），简单场景回退 `codex exec --json` |
-| `PeonyAI.ClaudeCode`    | `AddPeonyAIClaudeCode()`    | 无（仅 TS / Python SDK）      | 进程外子进程对接 `claude -p --verbose --output-format stream-json`（提取 `session_id` 并通过 `--resume` 续跑）   |
-| `PeonyAI.PiAgent`       | `AddPeonyAIPiAgent()`       | 无（Node/TS 生态）            | 进程外子进程对接 `pi --mode rpc`（JSON-RPC over stdio）                                                          |
-| `PeonyAI.Antigravity`   | `AddPeonyAIAntigravity()`   | 无（暂无公开 SDK）            | 先保留适配器占位与可用性探测，待官方开放 CLI / ACP 协议后接入                                                    |
+| `PeonyAI.Agents.GithubCopilot` | `AddPeonyAIGithubCopilot()` | 有（`Microsoft.Copilot.SDK`） | 集成官方 `Microsoft.Copilot.SDK`，显式通过 stdio 子进程启动 SDK 配套运行时，保留进程隔离、流式事件与工具审批     |
+| `PeonyAI.Agents.Codex`         | `AddPeonyAICodex()`         | 无（仅 TS SDK）               | 进程外子进程对接 `codex app-server`（JSON-RPC 2.0 over stdio，双向流式与审批），简单场景回退 `codex exec --json` |
+| `PeonyAI.Agents.ClaudeCode`    | `AddPeonyAIClaudeCode()`    | 无（仅 TS / Python SDK）      | 进程外子进程对接 `claude -p --verbose --output-format stream-json`（提取 `session_id` 并通过 `--resume` 续跑）   |
+| `PeonyAI.Agents.PiAgent`       | `AddPeonyAIPiAgent()`       | 无（Node/TS 生态）            | 进程外子进程对接 `pi --mode rpc`（JSON-RPC over stdio）                                                          |
+| `PeonyAI.Agents.Antigravity`   | `AddPeonyAIAntigravity()`   | 无（暂无公开 SDK）            | 先保留适配器占位与可用性探测，待官方开放 CLI / ACP 协议后接入                                                    |
 | `PeonyAI.XXXXX`         | `AddPeonyAI<Name>()`        | 按需                          | 实现 `IAgentAdapter`（或复用 ACP / Stdio JSON-RPC 基座）并注册后自动出现在前端切换列表中                         |
 
 #### 无官方 .NET SDK 时的行业最佳实践（统一进程基座）

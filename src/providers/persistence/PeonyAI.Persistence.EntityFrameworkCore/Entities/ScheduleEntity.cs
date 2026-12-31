@@ -69,4 +69,12 @@ internal sealed class ScheduleEntity
     /// <summary>获取或设置执行频率所使用的 IANA 时区标识；未指定时为 <see langword="null"/>。</summary>
     [Comment("IANA 时区标识")]
     public string? TimeZoneId { get; set; }
+
+    /// <summary>获取或设置定时任务执行后需要推送结果的消息通道标识 JSON 数组。</summary>
+    [Comment("通知消息通道标识列表 JSON")]
+    public string? NotificationChannelIdsJson { get; set; }
+
+    /// <summary>获取或设置触发外部通知的条件。</summary>
+    [Comment("通知触发条件")]
+    public ScheduleNotifyCondition NotifyOn { get; set; }
 }

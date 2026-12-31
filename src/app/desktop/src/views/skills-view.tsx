@@ -4,6 +4,7 @@ import { connectionTestFailureDetail, resources } from "../shared/i18n/resources
 import { viewCopy } from "../shared/i18n/view-copy";
 import { hostClient, type McpTestResult, type McpTransportType } from "../shared/network/host-client";
 import { useAppStore, type SkillsSection } from "../stores/app-store";
+import { ChannelsPanel } from "./channels-panel";
 
 export function SkillsView() {
   const queryClient = useQueryClient();
@@ -382,17 +383,7 @@ export function SkillsView() {
             </>
           )}
 
-          {skillsSection === "connectors" && (
-            <>
-              <div className="page-section-head">
-                <div>
-                  <h2>{t.skills.navConnectors}</h2>
-                  <p>{copy.skills.connectionsDescription}</p>
-                </div>
-              </div>
-              <div className="empty-drawer">{copy.skills.emptyConnections}</div>
-            </>
-          )}
+          {skillsSection === "connectors" && <ChannelsPanel />}
         </div>
       </div>
     </section>

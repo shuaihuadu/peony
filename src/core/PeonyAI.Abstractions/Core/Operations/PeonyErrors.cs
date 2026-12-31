@@ -53,6 +53,11 @@ public static class PeonyErrors
     public static ErrorDescriptor AgentNameRequired { get; } = new("agent.name_required", ErrorKind.InvalidRequest);
 
     /// <summary>
+    /// 获取消息通道配置无效或提供方未注册的错误。
+    /// </summary>
+    public static ErrorDescriptor InvalidChannelConfiguration { get; } = new("channel.invalid_configuration", ErrorKind.InvalidRequest);
+
+    /// <summary>
     /// 获取未填写文件夹路径的错误。
     /// </summary>
     public static ErrorDescriptor FolderPathRequired { get; } = new("folder.path_required", ErrorKind.InvalidRequest);

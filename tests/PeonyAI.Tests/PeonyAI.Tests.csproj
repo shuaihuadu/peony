@@ -15,11 +15,12 @@
     <ProjectReference Include="../../src/providers/persistence/PeonyAI.Persistence.EntityFrameworkCore.SqlServer/PeonyAI.Persistence.EntityFrameworkCore.SqlServer.csproj" />
     <ProjectReference Include="../../src/providers/persistence/PeonyAI.Persistence.EntityFrameworkCore.PostgreSql/PeonyAI.Persistence.EntityFrameworkCore.PostgreSql.csproj" />
     <ProjectReference Include="../../src/webapi/PeonyAI.Api/PeonyAI.Api.csproj" />
-    <ProjectReference Include="../../src/core/integrated-agent/PeonyAI.Codex/PeonyAI.Codex.csproj" />
-    <ProjectReference Include="../../src/core/integrated-agent/PeonyAI.ClaudeCode/PeonyAI.ClaudeCode.csproj" />
-    <ProjectReference Include="../../src/core/integrated-agent/PeonyAI.GithubCopilot/PeonyAI.GithubCopilot.csproj" />
-    <ProjectReference Include="../../src/core/integrated-agent/PeonyAI.PiAgent/PeonyAI.PiAgent.csproj" />
-    <ProjectReference Include="../../src/core/integrated-agent/PeonyAI.Antigravity/PeonyAI.Antigravity.csproj" />
+    <ProjectReference Include="../../src/core/integrated-agent/PeonyAI.Agents.Codex/PeonyAI.Agents.Codex.csproj" />
+    <ProjectReference Include="../../src/core/integrated-agent/PeonyAI.Agents.ClaudeCode/PeonyAI.Agents.ClaudeCode.csproj" />
+    <ProjectReference Include="../../src/core/integrated-agent/PeonyAI.Agents.GithubCopilot/PeonyAI.Agents.GithubCopilot.csproj" />
+    <ProjectReference Include="../../src/core/integrated-agent/PeonyAI.Agents.PiAgent/PeonyAI.Agents.PiAgent.csproj" />
+    <ProjectReference Include="../../src/core/integrated-agent/PeonyAI.Agents.Antigravity/PeonyAI.Agents.Antigravity.csproj" />
+    <ProjectReference Include="../../src/core/integrated-channel/PeonyAI.Channels.Slack/PeonyAI.Channels.Slack.csproj" />
   </ItemGroup>
 
 </Project>

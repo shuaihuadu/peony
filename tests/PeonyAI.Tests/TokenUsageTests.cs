@@ -2,8 +2,8 @@
 
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
-using PeonyAI.ClaudeCode;
-using PeonyAI.Codex;
+using PeonyAI.Agents.ClaudeCode;
+using PeonyAI.Agents.Codex;
 using PeonyAI.Persistence.EntityFrameworkCore.Sqlite;
 
 namespace PeonyAI.Tests;

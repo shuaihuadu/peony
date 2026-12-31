@@ -50,6 +50,8 @@
   <data name="schedule.unsupported_time_zone.detail" xml:space="preserve"><value>Select a supported time zone or leave it blank to use your local time zone.</value></data>
   <data name="schedule.invalid_trigger.title" xml:space="preserve"><value>Invalid schedule trigger</value></data>
   <data name="schedule.invalid_trigger.detail" xml:space="preserve"><value>Check the recurrence, date, time, or interval.</value></data>
+  <data name="channel.invalid_configuration.title" xml:space="preserve"><value>Invalid channel configuration</value></data>
+  <data name="channel.invalid_configuration.detail" xml:space="preserve"><value>Enter a channel name and select an installed messaging channel provider.</value></data>
   <data name="common.internal_error.title" xml:space="preserve"><value>Internal error</value></data>
   <data name="common.internal_error.detail" xml:space="preserve"><value>An unexpected error occurred while processing the request.</value></data>
   <data name="fallback.invalid_request.title" xml:space="preserve"><value>Invalid request</value></data>

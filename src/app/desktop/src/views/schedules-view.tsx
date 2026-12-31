@@ -4,7 +4,14 @@ import { Temporal } from "@js-temporal/polyfill";
 import { Loading } from "../components/ui/loading";
 import { resources } from "../shared/i18n/resources";
 import { viewCopy } from "../shared/i18n/view-copy";
-import { hostClient, HostRequestError, type ScheduleDefinition, type ScheduleTrigger, type ScheduleWeekday } from "../shared/network/host-client";
+import {
+  hostClient,
+  HostRequestError,
+  type ScheduleDefinition,
+  type ScheduleNotifyCondition,
+  type ScheduleTrigger,
+  type ScheduleWeekday,
+} from "../shared/network/host-client";
 import {
   formatDateTime,
   getSystemTimeZone,
@@ -90,9 +97,12 @@ export function SchedulesView() {
   const [agentId, setAgentId] = useState("peony-agent");
   const [folderId, setFolderId] = useState("");
   const [prompt, setPrompt] = useState("");
+  const [notifyOn, setNotifyOn] = useState<ScheduleNotifyCondition>("Never");
+  const [notificationChannelIds, setNotificationChannelIds] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
 
   const schedulesQuery = useQuery({ queryKey: ["schedules"], queryFn: hostClient.listSchedules });
+  const channelsQuery = useQuery({ queryKey: ["channels"], queryFn: hostClient.listChannels });
   const historyQuery = useQuery({
     queryKey: ["schedule-runs"], queryFn: hostClient.listScheduleRuns,
     enabled: schedulesSection === "history", refetchInterval: 2000,
@@ -102,6 +112,7 @@ export function SchedulesView() {
     enabled: schedulesSection === "active", refetchInterval: 2000,
   });
   const foldersQuery = useQuery({ queryKey: ["folders"], queryFn: hostClient.listFolders });
+  const channels = channelsQuery.data ?? [];
   const agentsQuery = useQuery({ queryKey: ["agents"], queryFn: hostClient.listAgents });
 
   const schedules = schedulesQuery.data ?? [];
@@ -146,6 +157,8 @@ export function SchedulesView() {
     setTimeZoneId(zone);
     setAgentId(schedule?.agentId ?? "peony-agent");
     setFolderId(schedule?.folderId ?? "");
+    setNotifyOn(schedule?.notifyOn ?? "Never");
+    setNotificationChannelIds(schedule?.notificationChannelIds ?? []);
     setPrompt(schedule?.prompt ?? "");
     setForm(schedule ?? "new");
   };
@@ -224,6 +237,8 @@ export function SchedulesView() {
         agentId,
         folderId: targetFolderId,
         prompt: prompt.trim(),
+        notifyOn,
+        notificationChannelIds: notifyOn === "Never" ? [] : notificationChannelIds,
         enabled: original?.enabled ?? true,
         lastRunSummary: original?.lastRunSummary ?? null,
         timeZoneId: zone,
@@ -478,6 +493,53 @@ export function SchedulesView() {
                             <option value="minutes">{triggerCopy.minutes}</option>
                             <option value="hours">{triggerCopy.hours}</option>
                             <option value="days">{triggerCopy.days}</option>
+                    <div className="form-field">
+                      <label htmlFor="schedule-notify-on">
+                        {locale === "zh-CN" ? "执行结果推送" : "Result notifications"}
+                      </label>
+                      <select
+                        id="schedule-notify-on"
+                        className="form-select"
+                        value={notifyOn}
+                        onChange={(e) => setNotifyOn(e.target.value as ScheduleNotifyCondition)}
+                      >
+                        <option value="Never">{locale === "zh-CN" ? "不推送" : "Never"}</option>
+                        <option value="OnFailure">{locale === "zh-CN" ? "仅失败时推送" : "Only on failure"}</option>
+                        <option value="OnSuccess">{locale === "zh-CN" ? "仅成功时推送" : "Only on success"}</option>
+                        <option value="Always">{locale === "zh-CN" ? "每次执行都推送" : "Always"}</option>
+                      </select>
+                    </div>
+                    {notifyOn !== "Never" && (
+                      <fieldset className="schedule-weekdays">
+                        <legend>{locale === "zh-CN" ? "目标消息通道" : "Notification channels"}</legend>
+                        {channels.length === 0 ? (
+                          <small className="form-help">
+                            {locale === "zh-CN"
+                              ? "尚未配置消息通道，请先在「技能和工具 → 消息通道」添加 Slack 等通道。"
+                              : "No messaging channels configured yet. Add one under Skills & Tools → Channels."}
+                          </small>
+                        ) : (
+                          <div className="schedule-weekday-options">
+                            {channels.map((ch) => (
+                              <label key={ch.config.id}>
+                                <input
+                                  type="checkbox"
+                                  checked={notificationChannelIds.includes(ch.config.id)}
+                                  onChange={(e) =>
+                                    setNotificationChannelIds(
+                                      e.target.checked
+                                        ? [...notificationChannelIds, ch.config.id]
+                                        : notificationChannelIds.filter((id) => id !== ch.config.id),
+                                    )
+                                  }
+                                />
+                                {ch.config.name}
+                              </label>
+                            ))}
+                          </div>
+                        )}
+                      </fieldset>
+                    )}
                           </select>
                         </div>
                       </>

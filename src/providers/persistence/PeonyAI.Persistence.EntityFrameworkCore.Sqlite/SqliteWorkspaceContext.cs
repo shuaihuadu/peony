@@ -24,6 +24,8 @@ public sealed class SqliteWorkspaceContext(DbContextOptions<SqliteWorkspaceConte
         modelBuilder.Entity<ScheduleRunEntity>().ToTable("schedule_runs");
         modelBuilder.Entity<AppSettingEntity>().ToTable("app_settings");
         modelBuilder.Entity<UsageRecordEntity>().ToTable("usage_records");
+        modelBuilder.Entity<ChannelEntity>().ToTable("channels");
+        modelBuilder.Entity<ChannelBindingEntity>().ToTable("channel_bindings");
         // 固定为 UTC 和往返格式，使文本时间的排序与实际时间顺序一致。
         ValueConverter<DateTimeOffset, string> timestamp = new(value => value.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture), value => DateTimeOffset.Parse(value, CultureInfo.InvariantCulture));
         foreach (IMutableProperty property in modelBuilder.Model.GetEntityTypes().SelectMany(entity => entity.GetProperties()))

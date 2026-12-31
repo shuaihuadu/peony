@@ -317,6 +317,8 @@ export type ScheduleTrigger =
     | { kind: "Monthly"; dayOfMonth: number; time: string }
     | { kind: "Interval"; startAt: string; intervalMinutes: number };
 
+export type ScheduleNotifyCondition = "Never" | "OnFailure" | "OnSuccess" | "Always";
+
 export interface ScheduleDefinition {
     id: string;
     name: string;
@@ -328,6 +330,83 @@ export interface ScheduleDefinition {
     lastRunSummary: string | null;
     updatedAt: string;
     timeZoneId?: string | null;
+    notificationChannelIds?: string[] | null;
+    notifyOn?: ScheduleNotifyCondition;
+}
+
+export interface ChannelCapabilities {
+    supportsOutboundNotification: boolean;
+    supportsInboundCommands: boolean;
+    supportsInteractiveApproval: boolean;
+    supportsThreads: boolean;
+}
+
+export interface ChannelFieldDescriptor {
+    key: string;
+    labelZh: string;
+    labelEn: string;
+    placeholder: string;
+    isSecret: boolean;
+    requiredForOutbound: boolean;
+    requiredForBidirectional: boolean;
+    descriptionZh?: string | null;
+    descriptionEn?: string | null;
+}
+
+export interface ChannelProviderDescriptor {
+    providerType: string;
+    displayName: string;
+    descriptionZh: string;
+    descriptionEn: string;
+    capabilities: ChannelCapabilities;
+    fields: ChannelFieldDescriptor[];
+}
+
+export interface ChannelConfig {
+    id: string;
+    providerType: string;
+    name: string;
+    enabled: boolean;
+    enableBidirectional: boolean;
+    defaultAgentId?: string | null;
+    defaultFolderId?: string | null;
+    executionMode: ExecutionMode;
+    allowedUserIds: string[];
+    options?: Record<string, string> | null;
+    updatedAt: string;
+}
+
+export interface ChannelConnectionStatus {
+    channelId: string;
+    providerType: string;
+    state: "disconnected" | "connecting" | "connected" | "error" | "disabled" | "outbound_only" | string;
+    message?: string | null;
+    updatedAt: string;
+}
+
+export interface ChannelView {
+    config: ChannelConfig;
+    status: ChannelConnectionStatus;
+    configuredSecretKeys: string[];
+}
+
+export interface ChannelSendResult {
+    succeeded: boolean;
+    message: string;
+    externalMessageId?: string | null;
+}
+
+export interface SaveChannelRequest {
+    id?: string | null;
+    providerType: string;
+    name: string;
+    enabled: boolean;
+    enableBidirectional: boolean;
+    defaultAgentId?: string | null;
+    defaultFolderId?: string | null;
+    executionMode: ExecutionMode;
+    allowedUserIds: string[];
+    options?: Record<string, string> | null;
 }
 
 export interface ScheduleRunRecord {
@@ -817,6 +896,32 @@ export const hostClient = {
         requestJson<ScheduleRunRecord[]>("/api/schedules/runs"),
     listActiveScheduleRuns: () =>
         requestJson<ScheduleRunRecord[]>("/api/schedules/runs/active"),
+
+    listChannelCatalog: () =>
+        requestJson<ChannelProviderDescriptor[]>("/api/channels/catalog"),
+    listChannels: () => requestJson<ChannelView[]>("/api/channels"),
+    saveChannel: (request: SaveChannelRequest) =>
+        requestJson<ChannelView>("/api/channels", {
+            method: "POST",
+            body: JSON.stringify(request),
+        }),
+    setChannelSecrets: (id: string, secrets: Record<string, string | null>) =>
+        requestJson<{ channelId: string; configuredSecretKeys: string[] }>(
+            `/api/channels/${encodeURIComponent(id)}/secrets`,
+            {
+                method: "PUT",
+                body: JSON.stringify({ secrets }),
+            },
+        ),
+    testChannel: (id: string) =>
+        requestJson<ChannelSendResult>(
+            `/api/channels/${encodeURIComponent(id)}/test`,
+            { method: "POST" },
+        ),
+    deleteChannel: (id: string) =>
+        requestJson<void>(`/api/channels/${encodeURIComponent(id)}`, {
+            method: "DELETE",
+        }),
 
     async streamTaskEvents(
         taskId: string,

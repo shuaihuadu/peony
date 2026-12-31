@@ -89,6 +89,7 @@ public static class PeonyAIServiceCollectionExtensions
         services.AddPeonyAIClaudeCode();
         services.AddPeonyAIPiAgent();
         services.AddPeonyAIAntigravity();
+        services.AddPeonyAISlack();
         return services;
     }
 

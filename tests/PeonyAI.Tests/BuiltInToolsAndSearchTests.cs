@@ -4,7 +4,7 @@ using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
-using PeonyAI.Codex;
+using PeonyAI.Agents.Codex;
 using PeonyAI.Persistence.EntityFrameworkCore.Sqlite;
 
 namespace PeonyAI.Tests;
