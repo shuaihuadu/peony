@@ -65,7 +65,7 @@
     "vitest": "3.2.7"
   },
   "build": {
-    "appId": "com.shuaihuadu.inkwell",
+    "appId": "com.shuaihuadu.peony",
     "productName": "Peony",
     "buildVersion": "0.0.1.0",
     "asar": true,

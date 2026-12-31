@@ -1,6 +1,7 @@
 // Copyright (c) ShuaiHua Du. All rights reserved.
 
 using System.Text.Json;
+using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
 using PeonyAI.Codex;
@@ -150,6 +151,7 @@ public sealed class BuiltInToolsAndSearchTests
         }
         finally
         {
+            SqliteConnection.ClearAllPools();
             if (Directory.Exists(tempDir))
             {
                 Directory.Delete(tempDir, recursive: true);

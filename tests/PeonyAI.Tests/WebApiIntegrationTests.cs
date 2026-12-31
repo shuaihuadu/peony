@@ -110,12 +110,7 @@ public sealed class WebApiIntegrationTests
 
         if (Directory.Exists(this._directory))
         {
-            using SqliteConnection poolKey = new(new SqliteConnectionStringBuilder
-            {
-                DataSource = Path.Combine(this._directory, "peonyai.db"),
-                ForeignKeys = true,
-            }.ToString());
-            SqliteConnection.ClearPool(poolKey);
+            SqliteConnection.ClearAllPools();
             Directory.Delete(this._directory, recursive: true);
         }
     }
@@ -661,9 +656,11 @@ public sealed class WebApiIntegrationTests
         {
             JsonElement request = await requests.Reader.ReadAsync(deadline.Token).ConfigureAwait(false);
             Assert.IsTrue(request.TryGetProperty("tools", out _));
-            StringAssert.Contains(request.GetRawText(), path);
-            StringAssert.Contains(request.GetRawText(), "First question");
-            StringAssert.Contains(request.GetRawText(), prompt);
+            string rawRequest = request.GetRawText();
+            string jsonEncodedPath = JsonSerializer.Serialize(path)[1..^1];
+            StringAssert.Contains(rawRequest, jsonEncodedPath);
+            StringAssert.Contains(rawRequest, "First question");
+            StringAssert.Contains(rawRequest, prompt);
         }
 
         async Task<FileChangeRecord> SaveArtifactAsync(string path, string content, string artifactId)

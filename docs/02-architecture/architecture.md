@@ -8,7 +8,7 @@ authors:
     role: agent
 reviewers: []
 created: 2026-12-05
-updated: 2026-12-30
+updated: 2026-12-31
 ---
 
 <!-- markdownlint-disable MD025 -->
@@ -106,9 +106,9 @@ src/webapi/
 基于 `Microsoft.Extensions.AI.IChatClient` 统一屏蔽协议差异，以两组独立策略组合客户端：
 
 - **API 格式策略**：`OpenAIChatCompletions`、`OpenAIResponses`、`AnthropicMessages`、`GeminiGenerateContent`，分别复用 OpenAI、Anthropic 与 Google 官方 SDK 的 `AsIChatClient`；支持消息、流式与工具调用，不按模型名称分派。
-- **端点规则**：`Custom`、`OpenAI`、`Anthropic`、`Google`、`Azure`，决定地址、路径和支持组合。OpenAI 可选择 Chat Completions 或 Responses；Azure 可选择这两种格式或 Anthropic Messages，不提供 Azure Gemini。自定义服务须实际兼容所选协议，不能由厂商或模型名推断。
+- **端点规则**：`IModelEndpointRule` 通过 DI 注册并作为能力目录的单一事实源（覆盖 `Custom`、`OpenAI`、`Anthropic`、`Google`、`DeepSeek`、`Aws`、`Azure`），统一承担 URL 解析、配置校验与前端表单元数据输出。
 - **认证策略**：`None`、`ApiKey`、`AzureCli`、`ClientSecret`、`DefaultAzureCredential`，独立获取凭据并逐请求、逐重试应用认证。无认证仅允许自定义非 Gemini 服务，不以伪密钥代替；其他厂商签名需按明确规范另行接入。
-- **装配与职责**：现有 DI 显式注册协议、认证策略，`ModelConnectionResolver` 解析连接，`ChatClientFactory` 选择协议并返回由调用者释放的客户端。重复注册、未知策略及非法组合明确失败，不静默回退。`ModelProviderService` 负责连接测试与错误脱敏；SDK 相关策略契约留在核心层。
+- **装配与职责**：现有 DI 显式注册协议、端点规则与认证策略，`ModelConnectionResolver` 解析连接，`ChatClientFactory` 选择协议并返回由调用者释放的客户端。重复注册、未知策略及非法组合明确失败，不静默回退。`ModelProviderService` 负责连接测试与错误脱敏；SDK 相关策略契约留在核心层。
 
 配置分别保存 `ApiFormat`、`EndpointType`、`AuthenticationMethod`、`DefaultModel` 与 `BaseUrl`。Azure 使用 HTTPS 资源根地址与部署名称，OpenAI 格式使用 `/openai/v1/`，Messages 使用 `/anthropic/v1/messages`；是否支持某模型由实际部署决定。旧模型配置通过增量 EF 迁移明确转换，保留 ID、地址、模型与认证；不能无损表示的新配置会阻止回滚，不重置用户库或安全存储键。
 
@@ -122,13 +122,15 @@ Azure CLI 复用用户已完成的 `az login`，Peony AI 不代登录、不修�
 2. **协议桥接与事件映射**：以目标文件夹为工作目录启动或连接运行时，将各自原生协议（如 Codex `app-server` JSON-RPC / `exec --json`、Claude Code `stream-json`、Copilot CLI/SDK、Pi Agent / Antigravity 协议）实时转换为统一的 `AgentRunEvent` 流。
   原生会话续接要求上一次绑定的目录与本轮一致。切换目录时，宿主不传旧会话标识，仅用已保存的用户文字和原始回复接续；旧目录的附件与原生工具状态不随请求传递。
 3. **会话续跑与进程树回收**：记录外部 `ExternalSessionId` 支持多轮追问；取消、超时或退出时回收整个进程树（`Kill(entireProcessTree: true)`）。
-4. **模型策略元数据与本地协议桥接**：适配器按需实现 `IRuntimeModelCatalogProvider` 声明模型选择策略（`PeonyOnly` / `RuntimeOrPeony` / `RuntimeOnly`）、本机自有模型、默认推理档位与可选的多角色模型槽位（`SupportedModelRoles`）。外部运行时选用 Peony 自定义模型时，由 DI 注册的 `IAgentEnvironmentStrategy` 集合与 `AnthropicEndpointResolver` 统一解析直连或本地 `/compat/anthropic/{providerId}` 桥接端点，并支持通过 `peony-route:<providerId>:<modelId>` 在同一会话内跨模型提供方分发角色请求。
+4. **模型策略元数据与本地协议桥接**：适配器按需实现 `IRuntimeModelCatalogProvider` 声明模型选择策略（`PeonyOnly` / `RuntimeOrPeony` / `RuntimeOnly`）、本机自有模型、默认推理档位与可选的多角色模型槽位（`SupportedModelRoles`），并在各自 DI 扩展方法中自注册 `IntegratedAgentPackageDescriptor`。外部运行时选用 Peony 自定义模型时，由 DI 注册的 `IAgentEnvironmentStrategy` 集合与 `AnthropicEndpointResolver` 统一解析直连或本地 `/compat/anthropic/{providerId}` 桥接端点，并支持通过 `peony-route:<providerId>:<modelId>` 在同一会话内跨模型提供方分发角色请求。
+5. **统一 Token 用量采集与事件广播**：内置与外部适配器统一通过 `RunUsageAccumulator`（支持按次累加 `AddCall` 与整轮/快照覆盖 `SetTurnTotal`）输出标准 `RunCompletedEvent`；宿主层由 `TaskExecutionCoordinator` 与独立拆分的 `TaskEventBroadcaster` 统一完成事件串行落盘、SSE 广播以及 `usage_records` 独立投影表写入。
 
-### 3.4 系统内置 Tools、本机 Skills 与本机 MCP
+### 3.4 系统内置 Tools、本机 Skills、本机 MCP 与全局搜索
 
-- **系统内置 Tools**：通过统一的 `IBuiltInToolProvider` / `AIFunction` 注册机制保留并管理系统内置工具（具体工具列表可按业务需求演进，如文件夹读写与搜索、办公文档/表格处理、受控脚本执行、联网检索等），每个内置工具均可独立启停并受协作模式与审批策略约束。
-- **本机 Skills**：支持配置多个本地 Skill 目录（默认 `~/.peonyai/skills`，可新增如 `~/.agents/skills` 或任意本机路径），扫描解析 `SKILL.md` 并按需注入 Agent 上下文。
+- **系统内置 Tools**：通过统一的 `IBuiltInToolProvider` / `AIFunction` 注册机制保留并管理系统内置工具（首批提供带 SSRF 防护的 `web_fetch` 公开网页正文抓取），每个内置工具均可独立启停，禁用状态持久化至 `app_settings`（`disabled_builtin_tools`），并受协作模式与审批策略约束。
+- **本机 Skills**：支持配置多个本地 Skill 目录（默认 `~/.peonyai/skills`，可新增如 `~/.agents/skills` 或任意本机路径），扫描解析 `SKILL.md` 并按需注入 Agent 上下文，在输入框内支持 `/` 快捷技能命令。
 - **本机 MCP**：集成官方 .NET MCP Client（`ModelContextProtocol`），支持 **本地进程（Stdio）** 与 **远程地址（Streamable HTTP / SSE）**，发现的 MCP 工具自动包装为 `AIFunction` 供 Agent 调用。
+- **工作空间全局搜索**：采用 `IWorkspaceSearchSource` 策略集合 + `WorkspaceSearchService` 聚合器，内置 `TaskSearchSource`、`ArtifactSearchSource`、`ScheduleSearchSource` 三个独立检索源，后续扩展消息正文或扩展资产检索无需改动聚合层。
 
 ### 3.5 定时任务调度引擎
 
@@ -146,12 +148,12 @@ Azure CLI 复用用户已完成的 `az login`，Peony AI 不代登录、不修�
 - **文件安全与一键恢复（`FileGuardService`）**：修改或删除目标文件夹文件前自动按内容哈希备份到 `userData/checkpoints/<taskId>/`，支持单文件与整任务一键恢复。
 
 ## 5. 前端与桌面端架构
-
-- **Renderer（React 19 + Vite + TypeScript + Zustand）**：
-  - 最左侧固定 `60px` 一级图标栏（主页 / 技能和工具 / 定时任务 / 设置 + 底部语言切换 / 主题切换 / 头像）。
-  - 技能和工具、定时任务、设置均采用「左侧二级菜单 + 右侧全页内容区」布局；轻提示统一在右下角展示。
+全局搜索放大镜 / 语言切换 / 主题切换 / 头像）。
+  - 技能和工具、定时任务、设置（个人设置 / 智能体 / AI模型 / Token 用量 / 系统设置）均采用「左侧二级菜单 + 右侧全页内容区」布局；轻提示统一在右下角展示。
   - 所有固定 UI 文案走集中双语资源（`zh-CN` / `en-US`）。
 - **Main + Preload（Electron）**：
+  - 保持 `contextIsolation: true`、`nodeIntegration: false`、`sandbox: true`。
+  - 暴露原生目录/文件选择、粘贴图片落盘、Markdown/CSV 导出保存、`shell.openPath`、系统钥匙串（`safeStorage`）读写密钥、系统托盘（可选关闭最小化到托盘）、后台系统通知与应用内 GitHub Release 检查更新
   - 保持 `contextIsolation: true`、`nodeIntegration: false`、`sandbox: true`。
   - 暴露原生目录选择、`shell.openPath`、系统钥匙串（`safeStorage`）读写密钥，并托管内嵌 `.NET 11` 宿主生命周期。
 

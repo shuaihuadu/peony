@@ -8,7 +8,7 @@ authors:
     role: agent
 reviewers: []
 created: 2026-12-05
-updated: 2026-12-30
+updated: 2026-12-31
 ---
 
 <!-- markdownlint-disable MD025 -->
@@ -93,7 +93,7 @@ src/core/PeonyAI.Abstractions/
 | `ArtifactProduced` | `ArtifactId`、`Label`、`Path`、`Kind`（markdown/table/file） | 更新右侧「成果预览」及对话内快捷卡片 |
 | `FileChanged`      | `ChangeId`、`RelativePath`、`ChangeType`、`DiffLines`        | 更新右侧「文件改动」及一键恢复列表   |
 | `SessionBound`     | `ExternalSessionId`                                          | 保存外部智能体多轮续跑 ID            |
-| `RunCompleted`     | `Summary`、`Timestamp`、可选 `ModelId`、`TotalTokenCount`、`DurationMilliseconds` | 标记成功完成并保存摘要 |
+| `RunCompleted`     | `Summary`、`Timestamp`、可选 `ModelId`、`InputTokenCount`、`OutputTokenCount`、`CachedInputTokenCount`、`TotalTokenCount`、`DurationMilliseconds` | 标记成功完成并保存统一 Token 用量摘要 |
 | `RunFailed`        | `ErrorCode`、`Message`                                       | 标记执行失败并返回可读说明           |
 
 `ToolStatus` 为 `pending`、`in_progress`、`completed` 或 `failed`；待办项的 `Status` 为前三种。Peony 执行器仅在工作区运行中开放 `update_run_todos`，最多接受 50 项、每项 500 个 UTF-16 代码单元；不改变文件权限或审批。ACP 可映射原生计划快照。工具状态来自运行时事件，不用正文推断，也不将原始工具入参、输出或 ACP 思考正文放入新的展示事件。
@@ -320,9 +320,22 @@ erDiagram
         TEXT summary
         TEXT executed_at
     }
+
+    usage_records {
+        TEXT id PK
+        TEXT task_id "非强外键，删除对话后保留历史统计"
+        TEXT agent_id
+        TEXT model_id "可空"
+        INTEGER input_tokens "可空"
+        INTEGER output_tokens "可空"
+        INTEGER cached_input_tokens "可空"
+        INTEGER total_tokens "可空"
+        INTEGER duration_milliseconds
+        TEXT recorded_at
+    }
 ```
 
-另设 `app_settings` 表（`key TEXT PRIMARY KEY, value_json TEXT`）保存界面语言、主题、技能与常用工具开关、外部连接状态；模型元数据保存在 `model_providers`，所有 API Key、客户端密钥值与连接 Token 仅经 Electron `safeStorage` 加密持久化。
+另设 `app_settings` 表（`key TEXT PRIMARY KEY, value_json TEXT`）保存界面语言、主题、技能与常用工具开关（含 `disabled_builtin_tools`）、首选 CLI 路径及外部连接状态；`usage_records` 表通过 `AddUsageRecords` 增量迁移在 SQLite / PostgreSQL / SQL Server 三个 Provider 上同步建立（按 `recorded_at`、`agent_id`、`model_id` 建索引），与 `tasks` 表无强外键约束，确保删除历史对话不丢失 Token 用量账单。模型元数据保存在 `model_providers`，所有 API Key、客户端密钥值与连接 Token 仅经 Electron `safeStorage` 加密持久化。
 
 `provider_kind` 保留原列名，以字符串保存四种 `ModelApiFormat`；新增整数列 `endpoint_kind` 保存 `ModelEndpointType`。`authentication_kind` 为 `ApiKey`、`AzureCli`、`ClientSecret`、`None` 或 `DefaultAzureCredential`，HTTP 省略认证方式时仍按 `ApiKey` 处理；`tenant_id`、`subscription_id` 与 `client_id` 可为空。桌面端新建 Azure 配置时预选 `DefaultAzureCredential`，不接受这些身份字段。Azure CLI 可指定租户 ID 和订阅 ID；客户端密钥认证必须指定租户 ID、客户端 ID，并提交密钥值，不接受订阅 ID。Entra 认证仅用于 Azure，None 仅用于自定义非 Gemini 服务；其他支持组合使用 API Key。
 
@@ -339,7 +352,10 @@ erDiagram
 | 健康检查       | `GET /health`                                                                                                                                                          | 返回服务状态、版本与数据库路径                          |
 | 智能体         | `GET /api/agents` / `GET /api/agents/{id}/models`                                                                                                                      | 列出智能体及可用性；查询指定智能体模型策略、运行时自有模型与支持的角色槽位（支持 `?refresh=true`） |
 | 自定义智能体   | `POST /api/agents/custom` / `PUT /api/agents/custom/{id}` / `DELETE /api/agents/custom/{id}`                                                                           | 创建、编辑、删除自定义智能体                            |
-| 文件夹         | `GET /api/folders` / `POST /api/folders` / `DELETE /api/folders/{id}`                                                                                                  | 管理常用本地文件夹                                      |
+| 用量统计       | `GET /api/usage/summary?days=&from=&to=`                                                                                                                               | 按天数窗口或自定义起止日期汇总总 Token、输入/输出/缓存拆分、按日趋势及按智能体/模型明细 |
+| 全局搜索       | `GET /api/search?q=&scope=all\|tasks\|artifacts\|schedules&limit=`                                                                                                     | 跨聊天会话、产物文件与定时任务的策略聚合检索 |
+| 诊断与日志     | `GET /api/diagnostics/logs` / `PUT /api/agents/{id}/executable`                                                                                                        | 读取本地宿主脱敏运行日志缓冲；覆写或清除外部运行时自定义 CLI 路径 |
+| 个人资料与设置 | `GET /api/profiles` / `PUT /api/profiles/{id}` / `GET /api/settings` / `PUT /api/settings`                                                                             | 个人资料多身份切换、模型配置与系统设置                                  |
 | 文件浏览       | `GET /api/folders/{id}/files`                                                                                                                                          | 列出文件夹内文件（供输入框引用文件）                    |
 | 任务           | `GET /api/tasks` / `POST /api/tasks` / `POST /api/tasks/{id}/messages` / `POST /api/tasks/{id}/cancel`                                                                 | 任务列表、创建启动、多轮追问、取消执行                  |
 | 对话管理       | `PUT /api/tasks/{id}/title` / `PUT /api/tasks/{id}/pin` / `DELETE /api/tasks/{id}` | 重命名、设置或取消置顶、永久删除本地对话 |
