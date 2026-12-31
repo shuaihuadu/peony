@@ -19,4 +19,12 @@ public interface ITaskEventStore
     /// <param name="cancellationToken">取消令牌。</param>
     /// <returns>按序号升序排列的事件列表。</returns>
     Task<IReadOnlyList<TaskEventRecord>> ListTaskEventsAsync(Guid taskId, long afterSeq = 0, CancellationToken cancellationToken = default);
+
+    /// <summary>按事件类型倒序读取最近的事件列表（用于产物检索等跨任务查询）。</summary>
+    /// <param name="eventType">事件类型名称。</param>
+    /// <param name="limit">最大返回条数。</param>
+    /// <param name="cancellationToken">取消令牌。</param>
+    /// <returns>按序号倒序排列的事件列表。</returns>
+    Task<IReadOnlyList<TaskEventRecord>> ListEventsByTypeAsync(string eventType, int limit = 200, CancellationToken cancellationToken = default) =>
+        Task.FromResult<IReadOnlyList<TaskEventRecord>>([]);
 }

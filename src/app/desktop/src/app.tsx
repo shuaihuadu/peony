@@ -1,5 +1,7 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Search } from "lucide-react";
+import { GlobalSearchModal } from "./components/global-search-modal";
 import { NoticeBar } from "./components/notice-bar";
 import { resources } from "./shared/i18n/resources";
 import { hostClient } from "./shared/network/host-client";
@@ -30,11 +32,23 @@ export function App() {
   } = useAppStore();
 
   const t = resources[locale];
+  const [searchOpen, setSearchOpen] = useState(false);
   const service = useLocalService();
   const serviceOnline = service.state === "online";
   const queryClient = useQueryClient();
   const profilesQuery = useQuery({ queryKey: ["profiles"], queryFn: hostClient.listProfiles });
   const activeProfile = (profilesQuery.data ?? []).find((p) => p.isActive) ?? profilesQuery.data?.[0];
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        setSearchOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
 
   useEffect(() => {
     if (!serviceOnline) return;
@@ -145,6 +159,15 @@ export function App() {
 
         <div className="rail-bottom">
           <button
+            className="rail-item"
+            type="button"
+            title={locale === "zh-CN" ? "全局搜索 (⌘K)" : "Search (⌘K)"}
+            aria-label={locale === "zh-CN" ? "全局搜索" : "Search"}
+            onClick={() => setSearchOpen(true)}
+          >
+            <Search size={17} aria-hidden="true" />
+          </button>
+          <button
             className="rail-item rail-lang"
             type="button"
             title={t.rail.toggleLanguage}
@@ -189,6 +212,8 @@ export function App() {
           {activeView === "settings" && <SettingsView service={service} />}
         </div>
       </div>
+
+      <GlobalSearchModal open={searchOpen} onClose={() => setSearchOpen(false)} />
 
       {toastMessage && (
         <div className="toast" role="status" aria-live="polite">

@@ -1,5 +1,5 @@
 import type { RefObject } from "react";
-import { ChevronLeft, ChevronRight, Plus, Search, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, Plus } from "lucide-react";
 import { Loading } from "../components/ui/loading";
 import type { UiDictionary } from "../shared/i18n/resources";
 import type { FolderInfo, TaskPage, TaskRecord } from "../shared/network/host-client";
@@ -19,8 +19,6 @@ export interface TaskSidebarProps {
     activeTaskId?: string | null;
     taskPage?: TaskPage;
     taskPageNumber: number;
-    taskSearchQuery: string;
-    taskAgentFilter: string;
     isPending: boolean;
     isFetching: boolean;
     isPlaceholderData: boolean;
@@ -28,8 +26,6 @@ export interface TaskSidebarProps {
     taskListRef: RefObject<HTMLDivElement | null>;
     onCollapse: () => void;
     onNewTask: () => void;
-    onSearchChange: (query: string) => void;
-    onAgentFilterChange: (agentId: string) => void;
     onSelectTask: (task: TaskRecord) => void;
     onTaskUpdated: (task: TaskRecord, action: "rename" | "pin" | "unpin" | "delete") => Promise<void>;
     onPageChange: (page: number) => void;
@@ -43,8 +39,6 @@ export function TaskSidebar({
     activeTaskId,
     taskPage,
     taskPageNumber,
-    taskSearchQuery,
-    taskAgentFilter,
     isPending,
     isFetching,
     isPlaceholderData,
@@ -52,8 +46,6 @@ export function TaskSidebar({
     taskListRef,
     onCollapse,
     onNewTask,
-    onSearchChange,
-    onAgentFilterChange,
     onSelectTask,
     onTaskUpdated,
     onPageChange,
@@ -95,45 +87,6 @@ export function TaskSidebar({
                 </button>
             </div>
 
-            <div className="sidebar-search-bar">
-                <div className="sidebar-search-input-wrap">
-                    <Search size={13} aria-hidden="true" />
-                    <input
-                        type="search"
-                        className="sidebar-search-input"
-                        value={taskSearchQuery}
-                        placeholder={t.home.searchTasksPlaceholder}
-                        aria-label={t.home.searchTasksPlaceholder}
-                        onChange={(e) => onSearchChange(e.target.value)}
-                    />
-                    {taskSearchQuery && (
-                        <button
-                            type="button"
-                            className="sidebar-search-clear"
-                            aria-label={t.common.remove}
-                            onClick={() => onSearchChange("")}
-                        >
-                            <X size={12} aria-hidden="true" />
-                        </button>
-                    )}
-                </div>
-                {allAgents.length > 1 && (
-                    <select
-                        className="sidebar-agent-filter"
-                        value={taskAgentFilter}
-                        aria-label={t.home.allAgentsFilter}
-                        onChange={(e) => onAgentFilterChange(e.target.value)}
-                    >
-                        <option value="">{t.home.allAgentsFilter}</option>
-                        {allAgents.map((agent) => (
-                            <option key={agent.id} value={agent.id}>
-                                {agent.name}
-                            </option>
-                        ))}
-                    </select>
-                )}
-            </div>
-
             <div
                 className="task-nav"
                 ref={taskListRef}
@@ -144,11 +97,7 @@ export function TaskSidebar({
                         <Loading label={t.home.tasksLoading} size="sm" layout="inline" />
                     ) : (
                         <div className="empty-drawer" role="status">
-                            {isError
-                                ? t.home.tasksUnavailable
-                                : taskSearchQuery.trim() || taskAgentFilter
-                                  ? t.home.noMatchingTasks
-                                  : t.home.emptyTasks}
+                            {isError ? t.home.tasksUnavailable : t.home.emptyTasks}
                         </div>
                     )
                 ) : (

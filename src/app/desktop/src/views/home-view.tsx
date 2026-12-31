@@ -111,8 +111,6 @@ export function HomeView() {
     const t = resources[locale];
     const copy = viewCopy[locale];
     const [taskPageNumber, setTaskPageNumber] = useState(1);
-    const [taskSearchQuery, setTaskSearchQuery] = useState("");
-    const [taskAgentFilter, setTaskAgentFilter] = useState("");
     const [draftFolderId, setDraftFolderId] = useState<string | null | undefined>(undefined);
     const [savingWorkspace, setSavingWorkspace] = useState(false);
     const [sending, setSending] = useState(false);
@@ -153,12 +151,8 @@ export function HomeView() {
         queryFn: hostClient.getWorkspaceSettings,
     });
     const tasksQuery = useQuery({
-        queryKey: ["tasks", "page", taskPageNumber, taskSearchQuery.trim(), taskAgentFilter],
-        queryFn: () =>
-            hostClient.listTaskPage(taskPageNumber, taskPageSize, {
-                query: taskSearchQuery.trim() || undefined,
-                agentId: taskAgentFilter || undefined,
-            }),
+        queryKey: ["tasks", "page", taskPageNumber],
+        queryFn: () => hostClient.listTaskPage(taskPageNumber, taskPageSize),
         placeholderData: keepPreviousData,
         refetchInterval: 5000,
     });
@@ -1172,8 +1166,6 @@ export function HomeView() {
                 activeTaskId={activeTask?.id}
                 taskPage={taskPage}
                 taskPageNumber={taskPageNumber}
-                taskSearchQuery={taskSearchQuery}
-                taskAgentFilter={taskAgentFilter}
                 isPending={tasksQuery.isPending}
                 isFetching={tasksQuery.isFetching}
                 isPlaceholderData={tasksQuery.isPlaceholderData}
@@ -1187,14 +1179,6 @@ export function HomeView() {
                     setAttachedFiles([]);
                     setImagePreviews({});
                     setSelectedSkills([]);
-                }}
-                onSearchChange={(q) => {
-                    setTaskSearchQuery(q);
-                    setTaskPageNumber(1);
-                }}
-                onAgentFilterChange={(agentId) => {
-                    setTaskAgentFilter(agentId);
-                    setTaskPageNumber(1);
                 }}
                 onSelectTask={(task) => {
                     if (task.id !== selectedTaskId) setAttachedFiles([]);

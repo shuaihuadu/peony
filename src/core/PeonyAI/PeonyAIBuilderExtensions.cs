@@ -90,6 +90,10 @@ public static class PeonyAIBuilderExtensions
         services.AddSingleton<SkillService>();
         services.AddSingleton<McpService>();
         services.AddSingleton<ScheduleService>();
+        services.AddSingleton<IWorkspaceSearchSource, TaskSearchSource>();
+        services.AddSingleton<IWorkspaceSearchSource, ArtifactSearchSource>();
+        services.AddSingleton<IWorkspaceSearchSource, ScheduleSearchSource>();
+        services.AddSingleton<WorkspaceSearchService>();
         return services;
     }
 

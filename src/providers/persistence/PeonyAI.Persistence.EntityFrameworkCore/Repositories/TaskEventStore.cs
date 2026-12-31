@@ -29,5 +29,19 @@ internal sealed class TaskEventStore(IPeonyAIDbContextFactory dbContextFactory) 
         return entities.Select(ToModel).ToArray();
     }
 
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<TaskEventRecord>> ListEventsByTypeAsync(string eventType, int limit = 200, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(eventType);
+        int capped = Math.Clamp(limit, 1, 1000);
+        await using PeonyAIDbContext context = dbContextFactory.Build();
+        List<TaskEventEntity> entities = await context.Set<TaskEventEntity>().AsNoTracking()
+            .Where(row => row.EventType == eventType)
+            .OrderByDescending(row => row.Seq)
+            .Take(capped)
+            .ToListAsync(cancellationToken).ConfigureAwait(false);
+        return entities.Select(ToModel).ToArray();
+    }
+
     private static TaskEventRecord ToModel(TaskEventEntity entity) => new(entity.Seq, entity.TaskId, entity.EventType, entity.Payload, entity.CreatedAt);
 }

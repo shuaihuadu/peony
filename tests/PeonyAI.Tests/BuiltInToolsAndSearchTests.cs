@@ -2,7 +2,9 @@
 
 using System.Text.Json;
 using Microsoft.Extensions.AI;
+using Microsoft.Extensions.DependencyInjection;
 using PeonyAI.Codex;
+using PeonyAI.Persistence.EntityFrameworkCore.Sqlite;
 
 namespace PeonyAI.Tests;
 
@@ -96,6 +98,62 @@ public sealed class BuiltInToolsAndSearchTests
             Assert.IsNotNull(matched);
             Assert.AreEqual(rule.Descriptor.DefaultAuthenticationMethod, matched.DefaultAuthenticationMethod);
             Assert.AreEqual(rule.Descriptor.RequiresEndpointUrl, matched.RequiresEndpointUrl);
+        }
+    }
+
+    [TestMethod]
+    public async Task WorkspaceSearchService_SearchesTasksArtifactsAndSchedulesAsync()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), $"peony-search-test-{Guid.CreateVersion7():N}");
+        Directory.CreateDirectory(tempDir);
+        string dbPath = Path.Combine(tempDir, "search.db");
+        try
+        {
+            ServiceCollection services = new();
+            services.AddPeonyAISqliteStorage(dbPath);
+            services.AddPeonyAICoreServices(new HostRuntimeEndpoint("http://127.0.0.1:0", null), Path.Combine(tempDir, "checkpoints"));
+            await using ServiceProvider provider = services.BuildServiceProvider();
+            await provider.GetRequiredService<IDatabaseMigrator>().MigrateAsync().ConfigureAwait(false);
+
+            IFolderRepository folders = provider.GetRequiredService<IFolderRepository>();
+            ITaskRepository tasks = provider.GetRequiredService<ITaskRepository>();
+            ITaskEventStore events = provider.GetRequiredService<ITaskEventStore>();
+            IScheduleRepository schedules = provider.GetRequiredService<IScheduleRepository>();
+            WorkspaceSearchService search = provider.GetRequiredService<WorkspaceSearchService>();
+
+            FolderInfo folder = await folders.UpsertFolderAsync(tempDir, "Demo").ConfigureAwait(false);
+            TaskRecord task = await tasks.CreateTaskAsync(folder.Id, "Quarterly Revenue Review", "peony", AgentExecutionMode.PlanOnly, "completed").ConfigureAwait(false);
+            ArtifactProducedEvent artifactEvt = new(new ArtifactInfo("art-1", "revenue-summary.md", "reports/revenue-summary.md", ArtifactType.Markdown));
+            await events.AppendTaskEventAsync(task.Id, nameof(ArtifactProducedEvent), JsonSerializer.Serialize(artifactEvt, JsonDefaults.Web)).ConfigureAwait(false);
+            await schedules.UpsertScheduleAsync(new ScheduleDefinition(
+                "sched-revenue",
+                "Weekly Revenue Digest",
+                new ScheduleTrigger(ScheduleTriggerKind.Weekly, Time: new TimeOnly(9, 0), Weekdays: [DayOfWeek.Monday]),
+                "peony",
+                folder.Id,
+                "Generate revenue digest report",
+                Enabled: true,
+                LastRunSummary: null,
+                UpdatedAt: DateTimeOffset.UtcNow)).ConfigureAwait(false);
+
+            WorkspaceSearchResponse all = await search.SearchAsync("revenue", "all", 10).ConfigureAwait(false);
+            Assert.HasCount(1, all.Tasks);
+            Assert.HasCount(1, all.Artifacts);
+            Assert.HasCount(1, all.Schedules);
+            Assert.AreEqual("revenue-summary.md", all.Artifacts[0].Title);
+            Assert.AreEqual(task.Id, all.Artifacts[0].TaskId);
+
+            WorkspaceSearchResponse artifactsOnly = await search.SearchAsync("revenue", "artifacts", 10).ConfigureAwait(false);
+            Assert.HasCount(0, artifactsOnly.Tasks);
+            Assert.HasCount(1, artifactsOnly.Artifacts);
+            Assert.HasCount(0, artifactsOnly.Schedules);
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
         }
     }
 

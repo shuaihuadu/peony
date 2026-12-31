@@ -368,6 +368,27 @@ export interface UsageSummary {
     daily: UsageDailyPoint[];
 }
 
+export type WorkspaceSearchScope = "all" | "tasks" | "artifacts" | "schedules";
+
+export interface WorkspaceSearchHit {
+    category: "task" | "artifact" | "schedule";
+    id: string;
+    title: string;
+    subtitle?: string | null;
+    taskId?: string | null;
+    agentId?: string | null;
+    status?: string | null;
+    updatedAt: string;
+}
+
+export interface WorkspaceSearchResponse {
+    query: string;
+    scope: string;
+    tasks: WorkspaceSearchHit[];
+    artifacts: WorkspaceSearchHit[];
+    schedules: WorkspaceSearchHit[];
+}
+
 export interface StreamedTaskEvent {
     seq: number;
     eventType: string;
@@ -780,6 +801,17 @@ export const hostClient = {
         return requestJson<UsageSummary>(
             qs ? `/api/usage/summary?${qs}` : "/api/usage/summary",
         );
+    },
+    searchWorkspace: (
+        q: string,
+        scope: WorkspaceSearchScope = "all",
+        limit = 8,
+    ) => {
+        const params = new URLSearchParams({ scope, limit: String(limit) });
+        if (q.trim()) {
+            params.set("q", q.trim());
+        }
+        return requestJson<WorkspaceSearchResponse>(`/api/search?${params}`);
     },
     listScheduleRuns: () =>
         requestJson<ScheduleRunRecord[]>("/api/schedules/runs"),
