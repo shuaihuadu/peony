@@ -25,6 +25,9 @@ export interface RunCompletion {
     timestamp: string;
     durationMilliseconds: number;
     modelId?: string;
+    inputTokenCount?: number;
+    outputTokenCount?: number;
+    cachedInputTokenCount?: number;
     totalTokenCount?: number;
 }
 
@@ -122,11 +125,16 @@ export function readTaskConversation(events: readonly StreamedTaskEvent[]): {
             reply.completed = true;
             if (typeof payload.timestamp === "string" && Number.isFinite(Date.parse(payload.timestamp)) &&
                 typeof payload.durationMilliseconds === "number" && Number.isSafeInteger(payload.durationMilliseconds) && payload.durationMilliseconds >= 0) {
+                const asNonNegativeInt = (v: unknown): number | undefined =>
+                    typeof v === "number" && Number.isSafeInteger(v) && v >= 0 ? v : undefined;
                 reply.completion = {
                     timestamp: payload.timestamp,
                     durationMilliseconds: payload.durationMilliseconds,
                     modelId: typeof payload.modelId === "string" && payload.modelId.trim() ? payload.modelId : undefined,
-                    totalTokenCount: typeof payload.totalTokenCount === "number" && Number.isSafeInteger(payload.totalTokenCount) && payload.totalTokenCount >= 0 ? payload.totalTokenCount : undefined,
+                    inputTokenCount: asNonNegativeInt(payload.inputTokenCount),
+                    outputTokenCount: asNonNegativeInt(payload.outputTokenCount),
+                    cachedInputTokenCount: asNonNegativeInt(payload.cachedInputTokenCount),
+                    totalTokenCount: asNonNegativeInt(payload.totalTokenCount),
                 };
             }
             if (entries.some((entry) => entry.type === "text" && entry.body.trim())) reply.replySeq = seq;

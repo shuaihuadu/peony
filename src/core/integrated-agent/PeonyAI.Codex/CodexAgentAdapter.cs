@@ -379,6 +379,7 @@ public sealed class CodexAgentAdapter(
     {
         bool sessionApproved = request.ExecutionMode == AgentExecutionMode.AutoHandle;
         bool terminalEmitted = false;
+        RunUsageAccumulator usageAccumulator = new();
         TaskCompletionSource<bool> turnFinished = new(TaskCreationOptions.RunContinuationsAsynchronously);
         IStdioJsonRpcClient? rpcClient = null;
 
@@ -396,15 +397,34 @@ public sealed class CodexAgentAdapter(
                 onNotification: message =>
                 {
                     CodexAppServerFrame frame = ParseAppServerMessage(message.RawLine);
+                    if (frame.TokenUsage is { } snapshot)
+                    {
+                        usageAccumulator.SetTurnTotal(
+                            request.ModelId,
+                            snapshot.InputTokens,
+                            snapshot.OutputTokens,
+                            snapshot.CachedInputTokens,
+                            snapshot.TotalTokens);
+                    }
+
                     foreach (AgentRunEvent evt in frame.Events)
                     {
-                        if (evt is RunCompletedEvent or RunFailedEvent)
+                        AgentRunEvent outgoing = evt;
+                        if (evt is RunCompletedEvent completed)
+                        {
+                            terminalEmitted = true;
+                            turnFinished.TrySetResult(true);
+                            outgoing = completed.TotalTokenCount is not null
+                                ? completed
+                                : usageAccumulator.BuildCompletedEvent(completed.Summary ?? "Completed", request.ModelId);
+                        }
+                        else if (evt is RunFailedEvent)
                         {
                             terminalEmitted = true;
                             turnFinished.TrySetResult(true);
                         }
 
-                        writer.TryWrite(evt);
+                        writer.TryWrite(outgoing);
                     }
                 },
                 onServerRequest: async message =>
@@ -500,6 +520,12 @@ public sealed class CodexAgentAdapter(
                     threadId = threadFrame.ThreadId;
                 }
 
+                if (!string.IsNullOrWhiteSpace(threadFrame.ModelId))
+                {
+                    usageAccumulator.RecordModel(threadFrame.ModelId);
+                    selectedModel ??= threadFrame.ModelId;
+                }
+
                 foreach (AgentRunEvent evt in threadFrame.Events)
                 {
                     writer.TryWrite(evt);
@@ -553,7 +579,7 @@ public sealed class CodexAgentAdapter(
                     }
                     else
                     {
-                        writer.TryWrite(new RunCompletedEvent("Completed"));
+                        writer.TryWrite(usageAccumulator.BuildCompletedEvent("Completed", selectedModel));
                     }
                 }
             }
@@ -652,7 +678,8 @@ public sealed class CodexAgentAdapter(
                     events.Add(new SessionBoundEvent(threadId));
                 }
 
-                return new CodexAppServerFrame(events, threadId, null);
+                string? resolvedModel = ReadString(resultProp, "model") ?? ReadString(threadObj, "model");
+                return new CodexAppServerFrame(events, threadId, null) { ModelId = resolvedModel };
             }
 
             if (root.TryGetProperty("error", out JsonElement errProp))
@@ -718,13 +745,35 @@ public sealed class CodexAgentAdapter(
                     });
                 }
             }
+            else if (string.Equals(method, "thread/tokenUsage/updated", StringComparison.Ordinal) && hasParams)
+            {
+                CodexTokenUsageSnapshot? tokenUsage = TryExtractTokenUsage(paramsProp);
+                if (tokenUsage is not null)
+                {
+                    return new CodexAppServerFrame(events, threadId, approval) { TokenUsage = tokenUsage };
+                }
+            }
             else if (string.Equals(method, "turn/completed", StringComparison.Ordinal))
             {
                 JsonElement turn = hasParams && paramsProp.TryGetProperty("turn", out JsonElement turnProp) ? turnProp : paramsProp;
                 string? status = ReadString(turn, "status");
-                events.Add(status is "failed" or "interrupted"
-                    ? new RunFailedEvent(status == "interrupted" ? "cancelled" : "codex_turn_failed", "Codex did not complete the run.")
-                    : new RunCompletedEvent("Completed"));
+                CodexTokenUsageSnapshot? tokenUsage = hasParams ? TryExtractTokenUsage(turn) ?? TryExtractTokenUsage(paramsProp) : null;
+                if (status is "failed" or "interrupted")
+                {
+                    events.Add(new RunFailedEvent(status == "interrupted" ? "cancelled" : "codex_turn_failed", "Codex did not complete the run."));
+                }
+                else
+                {
+                    RunUsageAccumulator turnUsage = new();
+                    if (tokenUsage is not null)
+                    {
+                        turnUsage.SetTurnTotal(null, tokenUsage.InputTokens, tokenUsage.OutputTokens, tokenUsage.CachedInputTokens, tokenUsage.TotalTokens);
+                    }
+
+                    events.Add(turnUsage.BuildCompletedEvent("Completed"));
+                }
+
+                return new CodexAppServerFrame(events, threadId, approval) { TokenUsage = tokenUsage };
             }
             else if ((string.Equals(method, "item/commandExecution/requestApproval", StringComparison.Ordinal)
                 || string.Equals(method, "item/fileChange/requestApproval", StringComparison.Ordinal))
@@ -797,7 +846,14 @@ public sealed class CodexAgentAdapter(
             }
             else if (string.Equals(type, "turn.completed", StringComparison.Ordinal))
             {
-                events.Add(new RunCompletedEvent("Completed"));
+                RunUsageAccumulator usage = new();
+                CodexTokenUsageSnapshot? snapshot = TryExtractTokenUsage(root);
+                if (snapshot is not null)
+                {
+                    usage.SetTurnTotal(null, snapshot.InputTokens, snapshot.OutputTokens, snapshot.CachedInputTokens, snapshot.TotalTokens);
+                }
+
+                events.Add(usage.BuildCompletedEvent("Completed"));
             }
             else if (string.Equals(type, "error", StringComparison.Ordinal))
             {
@@ -812,6 +868,45 @@ public sealed class CodexAgentAdapter(
 
         return events;
     }
+
+    private static CodexTokenUsageSnapshot? TryExtractTokenUsage(JsonElement container)
+    {
+        if (container.ValueKind != JsonValueKind.Object)
+        {
+            return null;
+        }
+
+        JsonElement target = container;
+        if (container.TryGetProperty("tokenUsage", out JsonElement tokenUsageProp) && tokenUsageProp.ValueKind == JsonValueKind.Object)
+        {
+            target = tokenUsageProp.TryGetProperty("last", out JsonElement lastProp) && lastProp.ValueKind == JsonValueKind.Object
+                ? lastProp
+                : tokenUsageProp.TryGetProperty("total", out JsonElement totalProp) && totalProp.ValueKind == JsonValueKind.Object
+                    ? totalProp
+                    : tokenUsageProp;
+        }
+        else if (container.TryGetProperty("usage", out JsonElement usageProp) && usageProp.ValueKind == JsonValueKind.Object)
+        {
+            target = usageProp;
+        }
+
+        long? input = ReadInt64(target, "inputTokens") ?? ReadInt64(target, "input_tokens");
+        long? output = ReadInt64(target, "outputTokens") ?? ReadInt64(target, "output_tokens");
+        long? cached = ReadInt64(target, "cachedInputTokens") ?? ReadInt64(target, "cached_input_tokens");
+        long? total = ReadInt64(target, "totalTokens") ?? ReadInt64(target, "total_tokens");
+
+        return input is null && output is null && cached is null && total is null
+            ? null
+            : new CodexTokenUsageSnapshot(input, output, cached, total);
+    }
+
+    private static long? ReadInt64(JsonElement obj, string propertyName) =>
+        obj.TryGetProperty(propertyName, out JsonElement prop)
+        && prop.ValueKind == JsonValueKind.Number
+        && prop.TryGetInt64(out long value)
+        && value >= 0
+            ? value
+            : null;
 
     private static string? ReadString(JsonElement source, string name) => source.ValueKind == JsonValueKind.Object
         && source.TryGetProperty(name, out JsonElement value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;

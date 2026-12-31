@@ -294,12 +294,12 @@ public sealed class EntityFrameworkRepositoryTests
         // Assert
         Assert.IsTrue(first.DatabaseCreated);
         Assert.IsFalse(first.IsUpToDate);
-        Assert.HasCount(1, first.AppliedMigrations);
-        Assert.AreEqual(1, first.TotalAppliedInDatabase);
+        Assert.HasCount(2, first.AppliedMigrations);
+        Assert.AreEqual(2, first.TotalAppliedInDatabase);
         Assert.IsFalse(repeated.DatabaseCreated);
         Assert.IsTrue(repeated.IsUpToDate);
         Assert.HasCount(0, repeated.AppliedMigrations);
-        Assert.AreEqual(1, repeated.TotalAppliedInDatabase);
+        Assert.AreEqual(2, repeated.TotalAppliedInDatabase);
         Assert.AreEqual(updatedProfile, (await provider.GetRequiredService<IProfileRepository>().ListProfilesAsync().ConfigureAwait(false)).Single());
         Assert.AreEqual(skill with { Enabled = false }, (await provider.GetRequiredService<ISkillPathRepository>().ListSkillPathsAsync().ConfigureAwait(false)).Single());
         SkillService service = new(provider.GetRequiredService<ISkillPathRepository>(), new SkillDirectoryScanner(provider.GetRequiredService<ISkillPathRepository>(), provider.GetRequiredService<IAppSettingsStore>()));
@@ -343,8 +343,8 @@ public sealed class EntityFrameworkRepositoryTests
         Assert.IsTrue(await tasks.SetTaskPinnedAsync(chat.Id, true).ConfigureAwait(false));
 
         // Assert
-        Assert.HasCount(1, result.AppliedMigrations);
-        Assert.AreEqual(1, result.TotalAppliedInDatabase);
+        Assert.HasCount(2, result.AppliedMigrations);
+        Assert.AreEqual(2, result.TotalAppliedInDatabase);
         ModelProviderConfig storedProvider = (await provider.GetRequiredService<IModelProviderRepository>().ListModelProvidersAsync().ConfigureAwait(false)).Single();
         Assert.AreEqual(modelProvider, storedProvider);
         Assert.AreEqual("11111111-1111-1111-1111-111111111111", storedProvider.TenantId);
@@ -438,7 +438,7 @@ public sealed class EntityFrameworkRepositoryTests
         Assert.AreEqual("default-profile", (await provider.GetRequiredService<IProfileRepository>().ListProfilesAsync().ConfigureAwait(false)).Single().Id);
         Assert.AreEqual("default-skills", (await provider.GetRequiredService<ISkillPathRepository>().ListSkillPathsAsync().ConfigureAwait(false)).Single().Id);
         await using SqliteContext finalContext = new(options);
-        Assert.HasCount(1, (await finalContext.Database.GetAppliedMigrationsAsync().ConfigureAwait(false)).ToArray());
+        Assert.HasCount(2, (await finalContext.Database.GetAppliedMigrationsAsync().ConfigureAwait(false)).ToArray());
     }
 
     [TestMethod]
@@ -501,17 +501,18 @@ public sealed class EntityFrameworkRepositoryTests
         string script = context.Database.GenerateCreateScript();
 
         // Assert
-        Assert.HasCount(13, entities);
+        Assert.HasCount(14, entities);
         CollectionAssert.AreEquivalent(new[]
         {
             "profiles", "model_providers", "custom_agents", "folders", "skill_paths", "tasks", "task_events",
-            "file_changes", "approvals", "mcp_servers", "schedules", "schedule_runs", "app_settings",
+            "file_changes", "approvals", "mcp_servers", "schedules", "schedule_runs", "app_settings", "usage_records",
         }, entities.Select(entity => entity.GetTableName()).ToArray());
         Assert.IsFalse(string.IsNullOrWhiteSpace(script));
         Assert.IsFalse(context.Database.HasPendingModelChanges(), "The EF model must match existing migrations.");
         string[] migrations = context.Database.GetMigrations().ToArray();
-        Assert.HasCount(1, migrations);
+        Assert.HasCount(2, migrations);
         StringAssert.EndsWith(migrations[0], "_InitialWorkspace");
+        StringAssert.EndsWith(migrations[1], "_AddUsageRecords");
         IEntityType tasks = entities.Single(entity => entity.GetTableName() == "tasks");
         IProperty pinOrder = tasks.GetProperties().Single(property => property.GetColumnName() == "pin_order");
         Assert.IsTrue(pinOrder.IsNullable);
@@ -1249,7 +1250,7 @@ public sealed class EntityFrameworkRepositoryTests
 
         // Assert
         Assert.AreEqual(0, repeatedExitCode, repeatedOutput);
-        Assert.HasCount(1, before);
+        Assert.HasCount(2, before);
         CollectionAssert.AreEqual(before, after);
         Assert.AreEqual(edited, (await profiles.ListProfilesAsync().ConfigureAwait(false)).Single());
         Assert.AreEqual(originalSkill with { Enabled = false }, (await skills.ListSkillPathsAsync().ConfigureAwait(false)).Single());

@@ -15,7 +15,7 @@ partial class SqliteWorkspaceContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261229112037_InitialWorkspace";
+    public override string LastMigrationId => "20261231064616_AddUsageRecords";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -609,6 +609,82 @@ partial class SqliteWorkspaceContextModelSnapshot : ModelSnapshot
                 b.ToTable("task_events", t =>
                     {
                         t.HasComment("任务流式事件");
+                    });
+            });
+
+        modelBuilder.Entity("PeonyAI.Persistence.EntityFrameworkCore.UsageRecordEntity", b =>
+            {
+                b.Property<string>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("TEXT")
+                    .HasColumnName("id")
+                    .HasComment("用量记录标识");
+
+                b.Property<string>("AgentId")
+                    .IsRequired()
+                    .HasMaxLength(128)
+                    .HasColumnType("TEXT")
+                    .HasColumnName("agent_id")
+                    .HasComment("智能体标识");
+
+                b.Property<long?>("CachedInputTokens")
+                    .HasColumnType("INTEGER")
+                    .HasColumnName("cached_input_tokens")
+                    .HasComment("缓存命中输入 Token 数");
+
+                b.Property<long>("DurationMilliseconds")
+                    .HasColumnType("INTEGER")
+                    .HasColumnName("duration_milliseconds")
+                    .HasComment("耗时（毫秒）");
+
+                b.Property<long?>("InputTokens")
+                    .HasColumnType("INTEGER")
+                    .HasColumnName("input_tokens")
+                    .HasComment("输入 Token 数");
+
+                b.Property<string>("ModelId")
+                    .HasMaxLength(256)
+                    .HasColumnType("TEXT")
+                    .HasColumnName("model_id")
+                    .HasComment("模型标识");
+
+                b.Property<long?>("OutputTokens")
+                    .HasColumnType("INTEGER")
+                    .HasColumnName("output_tokens")
+                    .HasComment("输出 Token 数");
+
+                b.Property<string>("RecordedAt")
+                    .IsRequired()
+                    .HasColumnType("TEXT")
+                    .HasColumnName("recorded_at")
+                    .HasComment("记录时间");
+
+                b.Property<string>("TaskId")
+                    .IsRequired()
+                    .HasColumnType("TEXT")
+                    .HasColumnName("task_id")
+                    .HasComment("关联任务标识");
+
+                b.Property<long?>("TotalTokens")
+                    .HasColumnType("INTEGER")
+                    .HasColumnName("total_tokens")
+                    .HasComment("总 Token 数");
+
+                b.HasKey("Id")
+                    .HasName("pk_usage_records");
+
+                b.HasIndex("AgentId")
+                    .HasDatabaseName("ix_usage_records_agent_id");
+
+                b.HasIndex("ModelId")
+                    .HasDatabaseName("ix_usage_records_model_id");
+
+                b.HasIndex("RecordedAt")
+                    .HasDatabaseName("ix_usage_records_recorded_at");
+
+                b.ToTable("usage_records", t =>
+                    {
+                        t.HasComment("对话 Token 用量统计记录");
                     });
             });
 

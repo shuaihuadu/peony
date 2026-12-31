@@ -384,9 +384,14 @@ public sealed class ClaudeCodeAgentAdapter(IExternalProcessRunner processRunner)
             {
                 bool isError = root.TryGetProperty("is_error", out JsonElement errProp) && errProp.GetBoolean();
                 string? resultText = root.TryGetProperty("result", out JsonElement resProp) ? resProp.GetString() : null;
-                events.Add(isError
-                    ? new RunFailedEvent("claude_result_error", resultText ?? "Claude Code execution failed.")
-                    : new RunCompletedEvent(resultText ?? "Completed"));
+                if (isError)
+                {
+                    events.Add(new RunFailedEvent("claude_result_error", resultText ?? "Claude Code execution failed."));
+                }
+                else
+                {
+                    events.Add(BuildCompletedEventFromResult(root, resultText));
+                }
             }
         }
         catch (JsonException)
@@ -396,4 +401,45 @@ public sealed class ClaudeCodeAgentAdapter(IExternalProcessRunner processRunner)
 
         return events;
     }
+
+    private static RunCompletedEvent BuildCompletedEventFromResult(JsonElement root, string? resultText)
+    {
+        RunUsageAccumulator usage = new();
+        if (root.TryGetProperty("modelUsage", out JsonElement modelUsage) && modelUsage.ValueKind == JsonValueKind.Object)
+        {
+            foreach (JsonProperty prop in modelUsage.EnumerateObject())
+            {
+                usage.RecordModel(prop.Name);
+            }
+        }
+
+        if (root.TryGetProperty("usage", out JsonElement usageProp) && usageProp.ValueKind == JsonValueKind.Object)
+        {
+            long? rawInput = ReadInt64(usageProp, "input_tokens");
+            long? cacheRead = ReadInt64(usageProp, "cache_read_input_tokens");
+            long? cacheCreation = ReadInt64(usageProp, "cache_creation_input_tokens");
+            long? output = ReadInt64(usageProp, "output_tokens");
+
+            // Claude Code 的 input_tokens 不含 cache_read/cache_creation，统一归一化为总输入 Token 口径。
+            long? totalInput = (rawInput, cacheRead, cacheCreation) switch
+            {
+                (null, null, null) => null,
+                _ => (rawInput ?? 0) + (cacheRead ?? 0) + (cacheCreation ?? 0),
+            };
+            usage.SetTurnTotal(
+                inputTokens: totalInput,
+                outputTokens: output,
+                cachedInputTokens: cacheRead);
+        }
+
+        return usage.BuildCompletedEvent(resultText ?? "Completed");
+    }
+
+    private static long? ReadInt64(JsonElement obj, string propertyName) =>
+        obj.TryGetProperty(propertyName, out JsonElement prop)
+        && prop.ValueKind == JsonValueKind.Number
+        && prop.TryGetInt64(out long value)
+        && value >= 0
+            ? value
+            : null;
 }

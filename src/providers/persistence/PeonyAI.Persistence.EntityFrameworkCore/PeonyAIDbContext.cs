@@ -45,6 +45,9 @@ public abstract class PeonyAIDbContext(DbContextOptions options) : DbContext(opt
     /// <summary>获取应用设置集合。</summary>
     internal DbSet<AppSettingEntity> AppSettings => this.Set<AppSettingEntity>();
 
+    /// <summary>获取 Token 用量统计记录集合。</summary>
+    internal DbSet<UsageRecordEntity> UsageRecords => this.Set<UsageRecordEntity>();
+
     /// <inheritdoc />
     protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
     {

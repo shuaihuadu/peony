@@ -339,6 +339,35 @@ export interface ScheduleRunRecord {
     executedAt: string;
 }
 
+export interface UsageBreakdownItem {
+    key: string;
+    runCount: number;
+    reportedRunCount: number;
+    inputTokens: number;
+    outputTokens: number;
+    cachedInputTokens: number;
+    totalTokens: number;
+}
+
+export interface UsageDailyPoint {
+    date: string;
+    runCount: number;
+    totalTokens: number;
+}
+
+export interface UsageSummary {
+    days: number | null;
+    runCount: number;
+    reportedRunCount: number;
+    inputTokens: number;
+    outputTokens: number;
+    cachedInputTokens: number;
+    totalTokens: number;
+    byAgent: UsageBreakdownItem[];
+    byModel: UsageBreakdownItem[];
+    daily: UsageDailyPoint[];
+}
+
 export interface StreamedTaskEvent {
     seq: number;
     eventType: string;
@@ -732,6 +761,10 @@ export const hostClient = {
         requestJson<ScheduleRunRecord>(
             `/api/schedules/${encodeURIComponent(id)}/run`,
             { method: "POST" },
+        ),
+    getUsageSummary: (days?: number | null) =>
+        requestJson<UsageSummary>(
+            days && days > 0 ? `/api/usage/summary?days=${encodeURIComponent(String(days))}` : "/api/usage/summary",
         ),
     listScheduleRuns: () =>
         requestJson<ScheduleRunRecord[]>("/api/schedules/runs"),

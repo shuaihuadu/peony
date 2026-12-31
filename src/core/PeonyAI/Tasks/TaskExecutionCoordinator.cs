@@ -12,11 +12,13 @@ namespace PeonyAI;
 /// <param name="events">任务事件存储。</param>
 /// <param name="logger">记录任务执行故障的运行日志。</param>
 /// <param name="environmentResolver">可选的外部运行时环境变量解析器。</param>
+/// <param name="usageRepository">可选的 Token 用量投影仓储。</param>
 public sealed class TaskExecutionCoordinator(
     ITaskRepository tasks,
     ITaskEventStore events,
     ExternalAgentEnvironmentResolver? environmentResolver,
-    ILogger<TaskExecutionCoordinator> logger)
+    ILogger<TaskExecutionCoordinator> logger,
+    IUsageRepository? usageRepository = null)
 {
     private readonly ConcurrentDictionary<Guid, ActiveRun> _runningTasks = new();
     private readonly ConcurrentDictionary<Guid, TaskEventDispatch> _dispatchByTask = new();
@@ -28,8 +30,13 @@ public sealed class TaskExecutionCoordinator(
     /// <param name="tasks">任务仓储。</param>
     /// <param name="events">任务事件存储。</param>
     /// <param name="environmentResolver">外部运行时环境变量解析器；为空时不附加外部凭据。</param>
-    public TaskExecutionCoordinator(ITaskRepository tasks, ITaskEventStore events, ExternalAgentEnvironmentResolver? environmentResolver = null)
-        : this(tasks, events, environmentResolver, NullLogger<TaskExecutionCoordinator>.Instance)
+    /// <param name="usageRepository">可选的 Token 用量投影仓储。</param>
+    public TaskExecutionCoordinator(
+        ITaskRepository tasks,
+        ITaskEventStore events,
+        ExternalAgentEnvironmentResolver? environmentResolver = null,
+        IUsageRepository? usageRepository = null)
+        : this(tasks, events, environmentResolver, NullLogger<TaskExecutionCoordinator>.Instance, usageRepository)
     {
     }
 
@@ -46,7 +53,7 @@ public sealed class TaskExecutionCoordinator(
     internal bool StartWorkspaceConversation(AgentRunRequest request, IAgentAdapter? adapter, string agentId, Guid folderId, Guid? originalFolderId = null) =>
         this.TryStartRun(request.TaskId, request.Prompt, request.ContextFiles, agentId,
             adapter is null ? null : token => this.PrepareWorkspaceConversationAsync(request, adapter, folderId, originalFolderId, token),
-            null, default, folderId) is not null;
+            null, default, folderId, requestedModelId: request.ModelId) is not null;
 
     /// <summary>
     /// 执行任务，记录事件并等待最终状态。
@@ -70,7 +77,7 @@ public sealed class TaskExecutionCoordinator(
     {
         ArgumentNullException.ThrowIfNull(request);
         return this.TryStartRun(request.TaskId, request.Prompt, request.ContextFiles, agentId,
-            adapter is null ? null : token => this.PrepareWorkspaceRunAsync(request, adapter, token), onTextDelta, cancellationToken);
+            adapter is null ? null : token => this.PrepareWorkspaceRunAsync(request, adapter, token), onTextDelta, cancellationToken, requestedModelId: request.ModelId);
     }
 
     internal bool StartTextChat(
@@ -86,7 +93,7 @@ public sealed class TaskExecutionCoordinator(
         {
             TaskConversationSnapshot snapshot = TaskConversationSnapshot.Project(await events.ListTaskEventsAsync(taskId, cancellationToken: token).ConfigureAwait(false));
             return adapter.RunTextAsync(providerId, modelId, snapshot.Conversation, reasoningEffort, token);
-        }, null, default) is not null;
+        }, null, default, requestedModelId: modelId) is not null;
     }
 
     private async ValueTask<IAsyncEnumerable<AgentRunEvent>> PrepareWorkspaceConversationAsync(
@@ -166,7 +173,7 @@ public sealed class TaskExecutionCoordinator(
     private Task<(string Status, string? Error)>? TryStartRun(
         Guid taskId, string prompt, IReadOnlyList<string>? contextFiles, string agentId,
         Func<CancellationToken, ValueTask<IAsyncEnumerable<AgentRunEvent>>>? prepareRun,
-        Action<string>? onTextDelta, CancellationToken cancellationToken, Guid? workspaceFolderId = null)
+        Action<string>? onTextDelta, CancellationToken cancellationToken, Guid? workspaceFolderId = null, string? requestedModelId = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(agentId);
 
@@ -200,7 +207,7 @@ public sealed class TaskExecutionCoordinator(
                 await replaced.Completion.Task.ConfigureAwait(false);
             }
 
-            return await this.ExecuteCoreAsync(taskId, prompt, contextFiles, agentId, prepareRun, run, onTextDelta, workspaceFolderId).ConfigureAwait(false);
+            return await this.ExecuteCoreAsync(taskId, prompt, contextFiles, agentId, prepareRun, run, onTextDelta, workspaceFolderId, requestedModelId).ConfigureAwait(false);
         }, CancellationToken.None);
     }
 
@@ -371,7 +378,7 @@ public sealed class TaskExecutionCoordinator(
 
     private async Task<(string Status, string? Error)> ExecuteCoreAsync(
         Guid taskId, string prompt, IReadOnlyList<string>? contextFiles, string agentId,
-        Func<CancellationToken, ValueTask<IAsyncEnumerable<AgentRunEvent>>>? prepareRun, ActiveRun run, Action<string>? onTextDelta, Guid? workspaceFolderId)
+        Func<CancellationToken, ValueTask<IAsyncEnumerable<AgentRunEvent>>>? prepareRun, ActiveRun run, Action<string>? onTextDelta, Guid? workspaceFolderId, string? requestedModelId = null)
     {
         CancellationToken executionToken = run.Token;
         long start = Stopwatch.GetTimestamp();
@@ -442,7 +449,7 @@ public sealed class TaskExecutionCoordinator(
             executionToken.ThrowIfCancellationRequested();
             if (finalStatus == "completed" && completion is not null)
             {
-                await this.PublishEventAsync(taskId, WithCompletionTiming(completion, start), CancellationToken.None).ConfigureAwait(false);
+                await this.PublishAndRecordCompletionAsync(taskId, agentId, requestedModelId, completion, start).ConfigureAwait(false);
             }
 
             await tasks.UpdateTaskStateAsync(taskId, finalStatus, boundSessionId, CancellationToken.None).ConfigureAwait(false);
@@ -500,7 +507,8 @@ public sealed class TaskExecutionCoordinator(
             run.Token.ThrowIfCancellationRequested();
             if (completion is not null)
             {
-                await this.PublishEventAsync(taskId, WithCompletionTiming(completion, start), CancellationToken.None).ConfigureAwait(false);
+                string regenAgentId = (adapter as IAgentAdapter)?.Descriptor.Id ?? "peony";
+                await this.PublishAndRecordCompletionAsync(taskId, regenAgentId, modelId, completion, start).ConfigureAwait(false);
             }
         }
         catch (OperationCanceledException) when (run.Token.IsCancellationRequested)
@@ -525,8 +533,54 @@ public sealed class TaskExecutionCoordinator(
         run.Completion.TrySetResult();
     }
 
-    private static RunCompletedEvent WithCompletionTiming(RunCompletedEvent completion, long start) =>
-        completion with { Timestamp = DateTimeOffset.UtcNow, DurationMilliseconds = (long)Stopwatch.GetElapsedTime(start).TotalMilliseconds };
+    private static RunCompletedEvent WithCompletionTiming(RunCompletedEvent completion, string? fallbackModelId, long start) =>
+        completion with
+        {
+            Timestamp = DateTimeOffset.UtcNow,
+            DurationMilliseconds = (long)Stopwatch.GetElapsedTime(start).TotalMilliseconds,
+            ModelId = !string.IsNullOrWhiteSpace(completion.ModelId)
+                ? completion.ModelId
+                : !string.IsNullOrWhiteSpace(fallbackModelId)
+                    ? fallbackModelId.Trim()
+                    : null,
+        };
+
+    private async Task PublishAndRecordCompletionAsync(
+        Guid taskId,
+        string agentId,
+        string? fallbackModelId,
+        RunCompletedEvent completion,
+        long start)
+    {
+        RunCompletedEvent finalized = WithCompletionTiming(completion, fallbackModelId, start);
+        await this.PublishEventAsync(taskId, finalized, CancellationToken.None).ConfigureAwait(false);
+
+        if (usageRepository is null)
+        {
+            return;
+        }
+
+        try
+        {
+            await usageRepository.RecordAsync(
+                new UsageRecord(
+                    Guid.CreateVersion7(),
+                    taskId,
+                    agentId,
+                    finalized.ModelId,
+                    finalized.InputTokenCount,
+                    finalized.OutputTokenCount,
+                    finalized.CachedInputTokenCount,
+                    finalized.TotalTokenCount,
+                    finalized.DurationMilliseconds ?? 0,
+                    finalized.Timestamp),
+                CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning("Failed to persist usage record for task {TaskId}: {ErrorType}.", taskId, ex.GetType().Name);
+        }
+    }
 
     private Task PublishEventAsync(Guid taskId, AgentRunEvent runEvent, CancellationToken cancellationToken)
     {

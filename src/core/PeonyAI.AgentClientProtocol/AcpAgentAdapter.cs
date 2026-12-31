@@ -460,7 +460,17 @@ public sealed class AcpAgentAdapter : IAgentAdapter
                 }
                 else
                 {
-                    writer.TryWrite(new RunCompletedEvent($"Completed ({stopReason})"));
+                    RunUsageAccumulator usage = new();
+                    if (promptResult.TryGetProperty("usage", out JsonElement usageProp) && usageProp.ValueKind == JsonValueKind.Object)
+                    {
+                        long? input = ReadInt64(usageProp, "inputTokens") ?? ReadInt64(usageProp, "input_tokens") ?? ReadInt64(usageProp, "promptTokens");
+                        long? output = ReadInt64(usageProp, "outputTokens") ?? ReadInt64(usageProp, "output_tokens") ?? ReadInt64(usageProp, "completionTokens");
+                        long? cached = ReadInt64(usageProp, "cachedInputTokens") ?? ReadInt64(usageProp, "cached_input_tokens") ?? ReadInt64(usageProp, "cachedReadTokens");
+                        long? total = ReadInt64(usageProp, "totalTokens") ?? ReadInt64(usageProp, "total_tokens");
+                        usage.SetTurnTotal(request.ModelId, input, output, cached, total);
+                    }
+
+                    writer.TryWrite(usage.BuildCompletedEvent($"Completed ({stopReason})", request.ModelId));
                 }
             }
         }
@@ -636,6 +646,14 @@ public sealed class AcpAgentAdapter : IAgentAdapter
             return false;
         }
     }
+
+    private static long? ReadInt64(JsonElement obj, string propertyName) =>
+        obj.TryGetProperty(propertyName, out JsonElement prop)
+        && prop.ValueKind == JsonValueKind.Number
+        && prop.TryGetInt64(out long value)
+        && value >= 0
+            ? value
+            : null;
 
     private static IReadOnlyList<AgentRunEvent> ParseSessionUpdate(JsonElement parameters)
     {

@@ -7,11 +7,35 @@ export function ConversationRunSummary({ completion, locale }: { completion: Run
     const timestamp = new Intl.DateTimeFormat(locale, { dateStyle: "short", timeStyle: "medium" }).format(new Date(completion.timestamp));
     const duration = new Intl.NumberFormat(locale, { style: "unit", unit: "second", unitDisplay: "short", maximumFractionDigits: 2 })
         .format(completion.durationMilliseconds / 1000);
-    const tokens = completion.totalTokenCount === undefined ? labels.unavailable : new Intl.NumberFormat(locale).format(completion.totalTokenCount);
+    const fmt = new Intl.NumberFormat(locale);
+    const tokens = completion.totalTokenCount === undefined ? labels.unavailable : fmt.format(completion.totalTokenCount);
+    const tokenDetailParts: string[] = [];
+    if (completion.inputTokenCount !== undefined) {
+        tokenDetailParts.push(
+            locale === "zh-CN"
+                ? `输入 ${fmt.format(completion.inputTokenCount)}`
+                : `Input ${fmt.format(completion.inputTokenCount)}`,
+        );
+    }
+    if (completion.outputTokenCount !== undefined) {
+        tokenDetailParts.push(
+            locale === "zh-CN"
+                ? `输出 ${fmt.format(completion.outputTokenCount)}`
+                : `Output ${fmt.format(completion.outputTokenCount)}`,
+        );
+    }
+    if (completion.cachedInputTokenCount !== undefined && completion.cachedInputTokenCount > 0) {
+        tokenDetailParts.push(
+            locale === "zh-CN"
+                ? `缓存命中 ${fmt.format(completion.cachedInputTokenCount)}`
+                : `Cached ${fmt.format(completion.cachedInputTokenCount)}`,
+        );
+    }
+    const tokenTitle = tokenDetailParts.length > 0 ? tokenDetailParts.join(" · ") : undefined;
     return <dl className="run-summary msg-response-footer">
         <div><dt>{labels.completed}</dt><dd><time dateTime={completion.timestamp}>{timestamp}</time></dd></div>
         <div><dt>{labels.duration}</dt><dd>{duration}</dd></div>
         <div><dt>{labels.model}</dt><dd>{completion.modelId ?? labels.unavailable}</dd></div>
-        <div><dt>{labels.tokens}</dt><dd>{tokens}</dd></div>
+        <div title={tokenTitle}><dt>{labels.tokens}</dt><dd>{tokens}</dd></div>
     </dl>;
 }

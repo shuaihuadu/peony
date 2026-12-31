@@ -199,12 +199,26 @@ public sealed class GithubCopilotAgentAdapter(IApprovalPolicy approvalPolicy) : 
             writer.TryWrite(new StepUpdatedEvent("copilot-sdk", "已通过官方 SDK 连接 GitHub Copilot", $"Session: {session.SessionId}", true));
 
             TaskCompletionSource idleSignal = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            RunUsageAccumulator usageAccumulator = new();
             using IDisposable subDelta = session.On<AssistantMessageDeltaEvent>(evt =>
             {
                 if (!string.IsNullOrEmpty(evt.Data?.DeltaContent))
                 {
                     writer.TryWrite(new TextDeltaEvent(evt.Data.DeltaContent));
                 }
+            });
+            using IDisposable subUsage = session.On<AssistantUsageEvent>(evt =>
+            {
+                if (evt.Data is null)
+                {
+                    return;
+                }
+
+                usageAccumulator.AddCall(
+                    modelId: evt.Data.Model,
+                    inputTokens: ToTokenCount(evt.Data.InputTokens),
+                    outputTokens: ToTokenCount(evt.Data.OutputTokens),
+                    cachedInputTokens: ToTokenCount(evt.Data.CacheReadTokens));
             });
             using IDisposable subTool = session.On<ToolExecutionStartEvent>(evt =>
             {
@@ -240,7 +254,7 @@ public sealed class GithubCopilotAgentAdapter(IApprovalPolicy approvalPolicy) : 
 
             if (!terminalEmitted)
             {
-                writer.TryWrite(new RunCompletedEvent("Completed"));
+                writer.TryWrite(usageAccumulator.BuildCompletedEvent("Completed", selectedModel));
             }
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -317,4 +331,9 @@ public sealed class GithubCopilotAgentAdapter(IApprovalPolicy approvalPolicy) : 
             Runtime = RuntimeConnection.ForSpawnedStdio(workingDirectory: workingDirectory),
         });
     }
+
+    private static long? ToTokenCount(double? value) =>
+        value is >= 0 and <= long.MaxValue && double.IsFinite(value.Value)
+            ? (long)Math.Round(value.Value)
+            : null;
 }

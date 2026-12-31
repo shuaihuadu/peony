@@ -15,6 +15,24 @@ public sealed record RunCompletedEvent(string? Summary = null) : AgentRunEvent
     public string? ModelId { get; init; }
 
     /// <summary>
+    /// 获取本轮所有模型调用的输入 Token 总数（含缓存命中的输入）；未知时为空。
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public long? InputTokenCount { get; init; }
+
+    /// <summary>
+    /// 获取本轮所有模型调用的输出 Token 总数；未知时为空。
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public long? OutputTokenCount { get; init; }
+
+    /// <summary>
+    /// 获取本轮输入 Token 中命中缓存的 Token 数；未知时为空。
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public long? CachedInputTokenCount { get; init; }
+
+    /// <summary>
     /// 获取本轮所有模型调用的 Token 总数；用量不完整时为空。
     /// </summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
