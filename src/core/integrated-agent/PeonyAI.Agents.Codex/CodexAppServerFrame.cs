@@ -3,19 +3,6 @@
 namespace PeonyAI.Agents.Codex;
 
 /// <summary>
-/// 表示 Codex 协议流中上报的一次 Token 用量快照。
-/// </summary>
-/// <param name="InputTokens">输入 Token 数。</param>
-/// <param name="OutputTokens">输出 Token 数。</param>
-/// <param name="CachedInputTokens">缓存命中输入 Token 数。</param>
-/// <param name="TotalTokens">总 Token 数。</param>
-public sealed record CodexTokenUsageSnapshot(
-    long? InputTokens,
-    long? OutputTokens,
-    long? CachedInputTokens,
-    long? TotalTokens);
-
-/// <summary>
 /// 表示从 Codex 协议流中解析出的一条消息内容。
 /// </summary>
 /// <param name="Events">获取转换后的统一执行事件列表，供界面展示对话和进度。</param>
