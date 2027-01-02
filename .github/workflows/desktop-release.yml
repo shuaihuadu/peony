@@ -6,6 +6,8 @@ on:
     paths:
       - "src/app/desktop/**"
       - "src/core/**"
+      - "src/providers/**"
+      - "src/webapi/**"
       - "Directory.Build.props"
       - "Directory.Packages.props"
       - "global.json"
@@ -15,6 +17,8 @@ on:
     paths:
       - "src/app/desktop/**"
       - "src/core/**"
+      - "src/providers/**"
+      - "src/webapi/**"
       - "Directory.Build.props"
       - "Directory.Packages.props"
       - "global.json"

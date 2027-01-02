@@ -5,18 +5,22 @@ namespace PeonyAI.Endpoints.Requests;
 /// <summary>
 /// 表示新建并启动任务的请求体。
 /// </summary>
-/// <param name="FolderId">获取绑定文件夹标识。</param>
+/// <param name="FolderId">获取绑定文件夹标识；为空时仅进行文本对话。</param>
 /// <param name="Prompt">获取任务需求说明。</param>
 /// <param name="AgentId">获取智能体标识（默认 peony）。</param>
 /// <param name="ExecutionMode">获取协作模式。</param>
 /// <param name="ModelProviderId">获取模型提供方标识。</param>
 /// <param name="ModelId">获取模型名称。</param>
 /// <param name="ContextFiles">获取引用的文件相对路径列表。</param>
+/// <param name="ReasoningEffort">获取可选的推理深度；为空时使用模型或运行时的默认设置。</param>
+/// <param name="RoleModels">获取可选的按角色分配模型映射（如轻量辅助模型、子任务模型）。</param>
 public sealed record CreateTaskRequest(
-    Guid FolderId,
+    Guid? FolderId,
     string Prompt,
     string? AgentId = null,
     AgentExecutionMode ExecutionMode = AgentExecutionMode.AskBeforeEdit,
     string? ModelProviderId = null,
     string? ModelId = null,
-    IReadOnlyList<string>? ContextFiles = null);
+    IReadOnlyList<string>? ContextFiles = null,
+    AgentReasoningEffort? ReasoningEffort = null,
+    IReadOnlyDictionary<string, AgentModelTarget>? RoleModels = null);

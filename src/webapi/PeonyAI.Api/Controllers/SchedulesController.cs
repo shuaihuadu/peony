@@ -25,9 +25,9 @@ public sealed class SchedulesController(ScheduleService service) : ControllerBas
         {
             return this.Ok(await service.SaveAsync(schedule, ct).ConfigureAwait(false));
         }
-        catch (ArgumentException ex)
+        catch (OperationValidationException exception)
         {
-            return this.BadRequest(new { error = ex.Message });
+            return this.ErrorResponse(exception.Error);
         }
     }
 
@@ -55,4 +55,9 @@ public sealed class SchedulesController(ScheduleService service) : ControllerBas
     /// <returns>执行记录列表。</returns>
     [HttpGet("runs")]
     public async Task<IActionResult> ListRunsAsync(CancellationToken ct) => this.Ok(await service.ListRunsAsync(ct).ConfigureAwait(false));
+
+    /// <summary>列出当前实际执行的定时任务。</summary>
+    /// <returns>活动执行列表。</returns>
+    [HttpGet("runs/active")]
+    public IActionResult ListActiveRuns() => this.Ok(service.ListActiveRuns());
 }

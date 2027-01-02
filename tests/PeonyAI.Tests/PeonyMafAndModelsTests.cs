@@ -3,9 +3,8 @@
 using System.Net;
 using System.Text;
 using System.Text.Json;
-using Microsoft.AspNetCore.Http;
+using Azure.Core;
 using Microsoft.Extensions.AI;
-using PeonyAI.ClaudeCode;
 using PeonyAI.Models;
 
 namespace PeonyAI.Tests;
@@ -13,181 +12,22 @@ namespace PeonyAI.Tests;
 [TestClass]
 public sealed class PeonyMafAndModelsTests
 {
-    private string _tempDir = string.Empty;
-    private PeonySqliteStore _store = null!;
-    private FileGuardService _fileGuard = null!;
-    private InMemoryApprovalBroker _approvalBroker = null!;
-    private SkillDirectoryScanner _skillScanner = null!;
-
-    [TestInitialize]
-    public async Task InitializeAsync()
-    {
-        this._tempDir = Path.Combine(Path.GetTempPath(), $"peonyai-maf-{Guid.NewGuid():N}");
-        Directory.CreateDirectory(this._tempDir);
-        this._store = new PeonySqliteStore(Path.Combine(this._tempDir, "peonyai.db"));
-        await this._store.InitializeAsync().ConfigureAwait(false);
-        this._fileGuard = new FileGuardService(this._store, Path.Combine(this._tempDir, "checkpoints"));
-        this._approvalBroker = new InMemoryApprovalBroker();
-        this._skillScanner = new SkillDirectoryScanner(this._store);
-    }
-
-    [TestCleanup]
-    public void Cleanup()
-    {
-        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
-        if (Directory.Exists(this._tempDir))
-        {
-            Directory.Delete(this._tempDir, recursive: true);
-        }
-    }
-
-    [TestMethod]
-    public async Task PeonyBuiltInAgentAdapter_ReturnsMissingProviderErrorWhenNoneConfiguredAsync()
-    {
-        // Arrange
-        InMemoryModelSecretStore secrets = new();
-        using FakeClaudeSseHandler handler = new();
-        ChatClientFactory factory = new(secrets, new FakeHttpClientFactory(handler));
-        PeonyAgentAdapter adapter = new(this._store, factory, this._fileGuard, this._approvalBroker, this._skillScanner);
-        AgentRunRequest request = new(Guid.CreateVersion7(), this._tempDir, "Hello", AgentExecutionMode.PlanOnly);
-
-        // Act
-        List<AgentRunEvent> events = [];
-        await foreach (AgentRunEvent evt in adapter.RunAsync(request).ConfigureAwait(false))
-        {
-            events.Add(evt);
-        }
-
-        // Assert
-        Assert.AreEqual(1, events.Count);
-        RunFailedEvent failed = Assert.IsInstanceOfType<RunFailedEvent>(events[0]);
-        Assert.AreEqual("model_provider_missing", failed.ErrorCode);
-    }
-
-    [TestMethod]
-    public async Task PeonyBuiltInAgentAdapter_StreamsThroughMafAndClaudeMessagesProviderAsync()
-    {
-        // Arrange
-        ModelProviderConfig claudeConfig = new(
-            "claude-default",
-            "Anthropic Claude",
-            ModelProviderType.ClaudeMessages,
-            "https://api.anthropic.com",
-            "claude-sonnet-4-5",
-            true,
-            DateTimeOffset.UtcNow);
-        await this._store.UpsertModelProviderAsync(claudeConfig).ConfigureAwait(false);
-
-        InMemoryModelSecretStore secrets = new();
-        secrets.SetSecret(claudeConfig.Id, "sk-ant-test-key");
-
-        using FakeClaudeSseHandler handler = new();
-        ChatClientFactory factory = new(secrets, new FakeHttpClientFactory(handler));
-        PeonyAgentAdapter adapter = new(this._store, factory, this._fileGuard, this._approvalBroker, this._skillScanner);
-        AgentRunRequest request = new(
-            Guid.CreateVersion7(),
-            this._tempDir,
-            "Summarize this folder",
-            AgentExecutionMode.PlanOnly,
-            ModelProviderId: claudeConfig.Id,
-            ProfileContext: "ShuaiHua (concise)");
-
-        // Act
-        List<AgentRunEvent> events = [];
-        await foreach (AgentRunEvent evt in adapter.RunAsync(request).ConfigureAwait(false))
-        {
-            events.Add(evt);
-        }
-
-        string combinedText = string.Concat(events.OfType<TextDeltaEvent>().Select(static e => e.Delta));
-
-        // Assert
-        RunFailedEvent? failedEvent = events.OfType<RunFailedEvent>().FirstOrDefault();
-        Assert.IsNull(failedEvent, $"Unexpected RunFailedEvent: {failedEvent?.ErrorCode} - {failedEvent?.Message}");
-        Assert.AreEqual("sk-ant-test-key", handler.CapturedApiKey);
-        Assert.IsFalse(string.IsNullOrWhiteSpace(handler.CapturedAnthropicVersion));
-        Assert.AreEqual("Hello from Peony MAF!", combinedText);
-        Assert.IsTrue(events.OfType<StepUpdatedEvent>().Any());
-        Assert.IsTrue(events.OfType<RunCompletedEvent>().Any());
-    }
-
-    [TestMethod]
-    public async Task PeonyFolderTools_RequiresApprovalInAskBeforeEditAndWritesFileWithBackupAsync()
-    {
-        // Arrange
-        string workDir = Path.Combine(this._tempDir, "work");
-        Directory.CreateDirectory(workDir);
-        FolderInfo folder = await this._store.UpsertFolderAsync(workDir, "Work").ConfigureAwait(false);
-        TaskRecord task = await this._store.CreateTaskAsync(folder.Id, "Write summary", "peony", AgentExecutionMode.AskBeforeEdit).ConfigureAwait(false);
-
-        List<AgentRunEvent> emitted = [];
-        AgentRunRequest request = new(task.Id, workDir, "Write report", AgentExecutionMode.AskBeforeEdit);
-        PeonyFolderTools folderTools = new(request, this._fileGuard, this._approvalBroker, evt =>
-        {
-            emitted.Add(evt);
-            if (evt is ApprovalRequiredEvent approval)
-            {
-                this._approvalBroker.SubmitDecision(approval.ApprovalId, new ApprovalDecision(ApprovalAction.AllowOnce));
-            }
-        });
-
-        AIFunction writeTool = folderTools.CreateTools().OfType<AIFunction>().Single(static f => f.Name == "write_text_file");
-
-        // Act
-        object? result = await writeTool.InvokeAsync(new AIFunctionArguments
-        {
-            ["relativePath"] = "summary.md",
-            ["content"] = "# Q4 Summary",
-        }).ConfigureAwait(false);
-
-        // Assert
-        Assert.IsNotNull(result);
-        Assert.IsTrue(File.Exists(Path.Combine(workDir, "summary.md")));
-        Assert.AreEqual("# Q4 Summary", await File.ReadAllTextAsync(Path.Combine(workDir, "summary.md")).ConfigureAwait(false));
-        Assert.IsTrue(emitted.OfType<ApprovalRequiredEvent>().Any());
-        Assert.IsTrue(emitted.OfType<FileChangedEvent>().Any());
-        Assert.IsTrue(emitted.OfType<ArtifactProducedEvent>().Any());
-    }
-
-    [TestMethod]
-    public async Task PeonyFolderTools_DeniesWriteInPlanOnlyModeAsync()
-    {
-        // Arrange
-        string workDir = Path.Combine(this._tempDir, "plan-work");
-        Directory.CreateDirectory(workDir);
-        AgentRunRequest request = new(Guid.CreateVersion7(), workDir, "Analyze only", AgentExecutionMode.PlanOnly);
-        List<AgentRunEvent> emitted = [];
-        PeonyFolderTools folderTools = new(request, this._fileGuard, this._approvalBroker, emitted.Add);
-        AIFunction writeTool = folderTools.CreateTools().OfType<AIFunction>().Single(static f => f.Name == "write_text_file");
-
-        // Act
-        object? result = await writeTool.InvokeAsync(new AIFunctionArguments
-        {
-            ["relativePath"] = "blocked.md",
-            ["content"] = "should not exist",
-        }).ConfigureAwait(false);
-
-        // Assert
-        Assert.IsFalse(File.Exists(Path.Combine(workDir, "blocked.md")));
-        Assert.IsTrue(result?.ToString()?.Contains("PlanOnly", StringComparison.OrdinalIgnoreCase) == true);
-        Assert.IsFalse(emitted.OfType<ApprovalRequiredEvent>().Any());
-    }
-
     [TestMethod]
     public void ChatClientFactory_CreatesOpenAICompatibleClientWithoutApiKey()
     {
         // Arrange
         InMemoryModelSecretStore secrets = new();
-        using FakeClaudeSseHandler handler = new();
-        ChatClientFactory factory = new(secrets, new FakeHttpClientFactory(handler));
+        using FakeAzureHandler handler = new();
+        ChatClientFactory factory = CreateFactory(secrets, new FakeHttpClientFactory(handler));
         ModelProviderConfig ollamaConfig = new(
             "ollama-local",
             "Local Ollama",
-            ModelProviderType.OpenAICompatible,
+            ModelApiFormat.OpenAIChatCompletions,
             "http://127.0.0.1:11434/v1",
             "qwen3:latest",
             true,
-            DateTimeOffset.UtcNow);
+            DateTimeOffset.UtcNow)
+        { AuthenticationMethod = ModelAuthenticationMethod.None };
 
         // Act
         using Microsoft.Extensions.AI.IChatClient client = factory.CreateClient(ollamaConfig);
@@ -200,13 +40,14 @@ public sealed class PeonyMafAndModelsTests
     public async Task ChatClientFactory_KeepsCompatibleHarnessOnChatCompletionsAsync()
     {
         // Arrange
-        ModelProviderConfig provider = new("compatible-harness", "Compatible", ModelProviderType.OpenAICompatible,
-            "https://compatible.example/v1", "local-model", true, DateTimeOffset.UtcNow);
+        ModelProviderConfig provider = new("compatible-harness", "Compatible", ModelApiFormat.OpenAIChatCompletions,
+            "https://compatible.example/v1", "local-model", true, DateTimeOffset.UtcNow)
+        { AuthenticationMethod = ModelAuthenticationMethod.None };
         using FakeAzureHandler handler = new();
-        ChatClientFactory factory = new(new InMemoryModelSecretStore(), new FakeHttpClientFactory(handler));
+        ChatClientFactory factory = CreateFactory(new InMemoryModelSecretStore(), new FakeHttpClientFactory(handler));
 
         // Act
-        using IChatClient client = factory.CreateClient(provider, useResponses: true);
+        using IChatClient client = factory.CreateClient(provider);
         ChatResponse response = await client.GetResponseAsync("Hello").ConfigureAwait(false);
 
         // Assert
@@ -214,68 +55,8 @@ public sealed class PeonyMafAndModelsTests
         Assert.AreEqual(1, handler.Requests.Count);
         Assert.AreEqual("/v1/chat/completions", handler.Requests[0].Path);
         Assert.AreEqual("local-model", handler.Requests[0].Model);
-    }
-
-    [TestMethod]
-    public async Task ExternalAgentEnvironmentResolver_RoutesClaudeMessagesDirectAndOpenAIThroughLocalBridgeAsync()
-    {
-        // Arrange
-        ModelProviderConfig anthropicCompatible = new(
-            "glm-anthropic",
-            "GLM Anthropic Endpoint",
-            ModelProviderType.ClaudeMessages,
-            "https://open.bigmodel.cn/api/anthropic/v1/messages",
-            "glm-4.5",
-            true,
-            DateTimeOffset.UtcNow);
-        ModelProviderConfig openAICompatible = new(
-            "deepseek-openai",
-            "DeepSeek OpenAI",
-            ModelProviderType.OpenAICompatible,
-            "https://api.deepseek.com/v1",
-            "deepseek-chat",
-            false,
-            DateTimeOffset.UtcNow);
-        await this._store.UpsertModelProviderAsync(anthropicCompatible).ConfigureAwait(false);
-        await this._store.UpsertModelProviderAsync(openAICompatible).ConfigureAwait(false);
-
-        InMemoryModelSecretStore secrets = new();
-        secrets.SetSecret(anthropicCompatible.Id, "sk-glm-direct");
-        HostRuntimeEndpoint hostEndpoint = new("http://127.0.0.1:7845", "host-secret-token");
-        ExternalAgentEnvironmentResolver resolver = new(this._store, secrets, hostEndpoint);
-
-        AgentRunRequest directReq = new(
-            Guid.CreateVersion7(),
-            this._tempDir,
-            "Hello",
-            AgentExecutionMode.AskBeforeEdit,
-            ModelProviderId: anthropicCompatible.Id);
-        AgentRunRequest bridgedReq = new(
-            Guid.CreateVersion7(),
-            this._tempDir,
-            "Hello",
-            AgentExecutionMode.AskBeforeEdit,
-            ModelProviderId: openAICompatible.Id,
-            ModelId: "deepseek-reasoner");
-
-        // Act
-        IReadOnlyDictionary<string, string>? directEnv = await resolver.ResolveAsync("claude-code", directReq).ConfigureAwait(false);
-        IReadOnlyDictionary<string, string>? bridgedEnv = await resolver.ResolveAsync("claude-code", bridgedReq).ConfigureAwait(false);
-        IReadOnlyList<string> claudeArgs = ClaudeCodeAgentAdapter.BuildArguments(bridgedReq);
-
-        // Assert — Scheme A (Direct Anthropic-compatible)
-        Assert.IsNotNull(directEnv);
-        Assert.AreEqual("https://open.bigmodel.cn/api/anthropic", directEnv["ANTHROPIC_BASE_URL"]);
-        Assert.AreEqual("sk-glm-direct", directEnv["ANTHROPIC_API_KEY"]);
-        Assert.AreEqual("glm-4.5", directEnv["ANTHROPIC_MODEL"]);
-
-        // Assert — Scheme B (Local OpenAI-to-Anthropic bridge)
-        Assert.IsNotNull(bridgedEnv);
-        Assert.AreEqual("http://127.0.0.1:7845/compat/anthropic/deepseek-openai", bridgedEnv["ANTHROPIC_BASE_URL"]);
-        Assert.AreEqual("host-secret-token", bridgedEnv["ANTHROPIC_API_KEY"]);
-        Assert.AreEqual("deepseek-reasoner", bridgedEnv["ANTHROPIC_MODEL"]);
-        CollectionAssert.Contains(claudeArgs.ToList(), "--model");
-        CollectionAssert.Contains(claudeArgs.ToList(), "deepseek-reasoner");
+        Assert.IsNull(handler.Requests[0].Key);
+        Assert.IsFalse(handler.Requests[0].HasBearer);
     }
 
     [TestMethod]
@@ -338,59 +119,41 @@ public sealed class PeonyMafAndModelsTests
     }
 
     [TestMethod]
-    public async Task AnthropicMessagesBridge_StreamsAnthropicSseFromChatClientAsync()
+    public void AnthropicMessagesBridge_DisabledThinkingOmitsReasoningEffort()
     {
-        // Arrange
-        ModelProviderConfig provider = new(
-            "claude-bridge-test",
-            "Bridge Test",
-            ModelProviderType.ClaudeMessages,
-            "https://api.anthropic.com",
-            "claude-sonnet-4-5",
-            true,
-            DateTimeOffset.UtcNow);
-        await this._store.UpsertModelProviderAsync(provider).ConfigureAwait(false);
+        // Arrange: Anthropic clients send thinking.type="disabled" on non-thinking / tool-continuation turns;
+        // omitting ReasoningOptions avoids sending unsupported reasoning.effort="none" to OpenAI Responses models.
+        const string RequestJson = """
+            {
+              "model": "gpt-6.1-sol",
+              "stream": true,
+              "thinking": { "type": "disabled" },
+              "messages": [
+                {"role":"user","content":"Continue"}
+              ]
+            }
+            """;
 
-        InMemoryModelSecretStore secrets = new();
-        secrets.SetSecret(provider.Id, "sk-ant-bridge-key");
-
-        using FakeClaudeSseHandler handler = new();
-        ChatClientFactory factory = new(secrets, new FakeHttpClientFactory(handler));
-        AnthropicMessagesBridge bridge = new(this._store, factory);
-
-        DefaultHttpContext httpContext = new();
-        byte[] bodyBytes = Encoding.UTF8.GetBytes("""{"model":"claude-sonnet-4-5","stream":true,"messages":[{"role":"user","content":"Hi"}]}""");
-        using MemoryStream requestStream = new(bodyBytes);
-        using MemoryStream responseStream = new();
-        httpContext.Request.Body = requestStream;
-        httpContext.Response.Body = responseStream;
+        using JsonDocument doc = JsonDocument.Parse(RequestJson);
 
         // Act
-        await bridge.HandleMessagesAsync(provider.Id, httpContext).ConfigureAwait(false);
-
-        responseStream.Position = 0;
-        using StreamReader reader = new(responseStream, Encoding.UTF8, leaveOpen: true);
-        string sseOutput = await reader.ReadToEndAsync().ConfigureAwait(false);
+        AnthropicMessagesBridge.TranslatedRequest translated = AnthropicMessagesBridge.TranslateRequest(doc.RootElement, "gpt-6.1-sol");
 
         // Assert
-        Assert.AreEqual(StatusCodes.Status200OK, httpContext.Response.StatusCode);
-        Assert.IsTrue(sseOutput.Contains("event: message_start", StringComparison.Ordinal));
-        Assert.IsTrue(sseOutput.Contains("event: content_block_delta", StringComparison.Ordinal));
-        Assert.IsTrue(sseOutput.Contains("Hello from ", StringComparison.Ordinal));
-        Assert.IsTrue(sseOutput.Contains("Peony MAF!", StringComparison.Ordinal));
-        Assert.IsTrue(sseOutput.Contains("event: message_stop", StringComparison.Ordinal));
+        Assert.IsNull(translated.Options.Reasoning);
     }
 
     [TestMethod]
     public async Task AzureApiKey_UsesResponsesRouteAndRotatedCredentialAsync()
     {
         // Arrange
-        ModelProviderConfig provider = new("azure-key", "Azure", ModelProviderType.AzureOpenAI,
-            "https://resource.openai.azure.com", "deployment-a", true, DateTimeOffset.UtcNow);
+        ModelProviderConfig provider = new("azure-key", "Azure", ModelApiFormat.OpenAIResponses,
+            "https://resource.openai.azure.com", "deployment-a", true, DateTimeOffset.UtcNow)
+        { EndpointType = ModelEndpointType.Azure };
         InMemoryModelSecretStore secrets = new();
         secrets.SetSecret(provider.Id, "test-key-one");
         using FakeAzureHandler handler = new();
-        ChatClientFactory factory = new(secrets, new FakeHttpClientFactory(handler));
+        ChatClientFactory factory = CreateFactory(secrets, new FakeHttpClientFactory(handler));
 
         // Act
         using (IChatClient first = factory.CreateClient(provider))
@@ -417,83 +180,15 @@ public sealed class PeonyMafAndModelsTests
     }
 
     [TestMethod]
-    [DataRow(ModelProviderType.AzureOpenAI, AgentExecutionMode.PlanOnly, false)]
-    [DataRow(ModelProviderType.OpenAIChatCompletion, AgentExecutionMode.PlanOnly, false)]
-    [DataRow(ModelProviderType.AzureOpenAI, AgentExecutionMode.PlanOnly, true)]
-    [DataRow(ModelProviderType.AzureOpenAI, AgentExecutionMode.AskBeforeEdit, true)]
-    public async Task PeonyHarness_UsesResponsesToolLoopAndPreservesFileGuardsAsync(
-        ModelProviderType providerType, AgentExecutionMode executionMode, bool writesFile)
-    {
-        // Arrange
-        ModelProviderConfig provider = new("harness-test", "Harness", providerType,
-            providerType == ModelProviderType.AzureOpenAI ? "https://resource.openai.azure.com" : "https://api.openai.com/v1",
-            "gpt-6.2-sol", true, DateTimeOffset.UtcNow);
-        await this._store.UpsertModelProviderAsync(provider).ConfigureAwait(false);
-        FolderInfo folder = await this._store.UpsertFolderAsync(this._tempDir, "Harness work").ConfigureAwait(false);
-        TaskRecord task = await this._store.CreateTaskAsync(folder.Id, "Tool loop", "peony", executionMode).ConfigureAwait(false);
-        await File.WriteAllTextAsync(Path.Combine(this._tempDir, "input.txt"), "Peony guarded file content").ConfigureAwait(false);
-        InMemoryModelSecretStore secrets = new();
-        secrets.SetSecret(provider.Id, "test-harness-key");
-        using FakeAzureHandler handler = new(writesFile ? "write_text_file" : "read_text_file",
-            writesFile ? "{\"relativePath\":\"output.txt\",\"content\":\"Harness output\"}" : "{\"relativePath\":\"input.txt\"}");
-        ChatClientFactory factory = new(secrets, new FakeHttpClientFactory(handler));
-        PeonyAgentAdapter adapter = new(this._store, factory, this._fileGuard, this._approvalBroker, this._skillScanner);
-        AgentRunRequest request = new(task.Id, this._tempDir, "Use the file tool and report the result.", executionMode,
-            ModelProviderId: provider.Id);
-
-        // Act
-        List<AgentRunEvent> events = [];
-        await foreach (AgentRunEvent evt in adapter.RunAsync(request).ConfigureAwait(false))
-        {
-            events.Add(evt);
-            if (evt is ApprovalRequiredEvent approval)
-            {
-                this._approvalBroker.SubmitDecision(approval.ApprovalId, new ApprovalDecision(ApprovalAction.AllowOnce));
-            }
-        }
-
-        // Assert
-        Assert.IsFalse(events.OfType<RunFailedEvent>().Any(), string.Join("; ", events.OfType<RunFailedEvent>().Select(static failed => failed.Message)));
-        Assert.IsTrue(events.OfType<RunCompletedEvent>().Any());
-        Assert.AreEqual("Harness completed.", string.Concat(events.OfType<TextDeltaEvent>().Select(static delta => delta.Delta)));
-        Assert.AreEqual(2, handler.Requests.Count);
-        string expectedPath = providerType == ModelProviderType.AzureOpenAI ? "/openai/v1/responses" : "/v1/responses";
-        Assert.IsTrue(handler.Requests.All(captured => captured.Path == expectedPath && captured.Model == "gpt-6.2-sol"));
-        using JsonDocument firstBody = JsonDocument.Parse(handler.Requests[0].Body);
-        Assert.IsTrue(firstBody.RootElement.GetProperty("tools").EnumerateArray().Any(static tool => tool.GetProperty("name").GetString() == "read_text_file"));
-        using JsonDocument secondBody = JsonDocument.Parse(handler.Requests[1].Body);
-        JsonElement result = secondBody.RootElement.GetProperty("input").EnumerateArray()
-            .Single(static item => item.GetProperty("type").GetString() == "function_call_output");
-        Assert.AreEqual("call-file", result.GetProperty("call_id").GetString());
-        string output = result.GetProperty("output").ToString();
-        if (!writesFile)
-        {
-            Assert.Contains("Peony guarded file content", output);
-        }
-        else if (executionMode == AgentExecutionMode.PlanOnly)
-        {
-            Assert.Contains("PlanOnly", output);
-            Assert.IsFalse(File.Exists(Path.Combine(this._tempDir, "output.txt")));
-            Assert.IsFalse(events.OfType<ApprovalRequiredEvent>().Any());
-        }
-        else
-        {
-            Assert.Contains("Successfully wrote", output);
-            Assert.IsTrue(events.OfType<ApprovalRequiredEvent>().Any());
-            Assert.IsTrue(events.OfType<FileChangedEvent>().Any());
-            Assert.AreEqual("Harness output", await File.ReadAllTextAsync(Path.Combine(this._tempDir, "output.txt")).ConfigureAwait(false));
-        }
-    }
-
-    [TestMethod]
     public void AzureAuthentication_IsExplicitAndRejectsUnsupportedConfiguration()
     {
         // Arrange
-        ModelProviderConfig provider = new("azure-auth", "Azure", ModelProviderType.AzureOpenAI,
-            "https://resource.openai.azure.com", "deployment", true, DateTimeOffset.UtcNow);
+        ModelProviderConfig provider = new("azure-auth", "Azure", ModelApiFormat.OpenAIResponses,
+            "https://resource.openai.azure.com", "deployment", true, DateTimeOffset.UtcNow)
+        { EndpointType = ModelEndpointType.Azure };
         InMemoryModelSecretStore secrets = new();
         using FakeAzureHandler handler = new();
-        ChatClientFactory factory = new(secrets, new FakeHttpClientFactory(handler));
+        ChatClientFactory factory = CreateFactory(secrets, new FakeHttpClientFactory(handler));
         ModelProviderConfig clientSecret = provider with
         {
             AuthenticationMethod = ModelAuthenticationMethod.ClientSecret,
@@ -526,7 +221,7 @@ public sealed class PeonyMafAndModelsTests
             clientSecret with { ClientId = null },
             clientSecret with { SubscriptionId = "33333333-3333-3333-3333-333333333333" },
             provider with { AuthenticationMethod = ModelAuthenticationMethod.AzureCli, SubscriptionId = "invalid" },
-            provider with { Type = ModelProviderType.OpenAICompatible, AuthenticationMethod = ModelAuthenticationMethod.AzureCli },
+            provider with { EndpointType = ModelEndpointType.Custom, AuthenticationMethod = ModelAuthenticationMethod.AzureCli },
         ];
         foreach (ModelProviderConfig config in invalid)
         {
@@ -535,116 +230,424 @@ public sealed class PeonyMafAndModelsTests
     }
 
     [TestMethod]
-    public async Task PeonyHarness_LiveAzureCliReadsTemporaryFileAsync()
+    [DataRow("openai.azure.com")]
+    [DataRow("cognitiveservices.azure.com")]
+    [DataRow("services.ai.azure.com")]
+    public void DefaultAzureCredential_RequiresOfficialAzureResourceAndNoExplicitIdentity(string domain)
     {
         // Arrange
-        if (Environment.GetEnvironmentVariable("PEONYAI_E2E_AZURE_CLI") != "1")
+        ModelProviderConfig provider = new("azure-default", "Azure", ModelApiFormat.OpenAIResponses,
+            $"https://resource.{domain}", "deployment", true, DateTimeOffset.UtcNow)
         {
-            Assert.Inconclusive("Set PEONYAI_E2E_AZURE_CLI=1 and Azure endpoint/deployment/tenant/subscription metadata to run live inference.");
-        }
-
-        ModelProviderConfig provider = new("live-harness", "Live Azure Harness", ModelProviderType.AzureOpenAI,
-            Environment.GetEnvironmentVariable("PEONYAI_E2E_AZURE_ENDPOINT"),
-            Environment.GetEnvironmentVariable("PEONYAI_E2E_AZURE_DEPLOYMENT")!, true, DateTimeOffset.UtcNow)
-        {
-            AuthenticationMethod = ModelAuthenticationMethod.AzureCli,
-            TenantId = Environment.GetEnvironmentVariable("PEONYAI_E2E_AZURE_TENANT"),
-            SubscriptionId = Environment.GetEnvironmentVariable("PEONYAI_E2E_AZURE_SUBSCRIPTION"),
+            EndpointType = ModelEndpointType.Azure,
+            AuthenticationMethod = ModelAuthenticationMethod.DefaultAzureCredential,
         };
-        await this._store.UpsertModelProviderAsync(provider).ConfigureAwait(false);
-        string proof = $"peony-harness-proof-{Guid.NewGuid():N}";
-        await File.WriteAllTextAsync(Path.Combine(this._tempDir, "harness-proof.txt"), proof).ConfigureAwait(false);
-        using HttpClientHandler handler = new();
-        ChatClientFactory factory = new(new InMemoryModelSecretStore(), new FakeHttpClientFactory(handler));
-        PeonyAgentAdapter adapter = new(this._store, factory, this._fileGuard, this._approvalBroker, this._skillScanner);
-        AgentRunRequest request = new(Guid.CreateVersion7(), this._tempDir,
-            "Read harness-proof.txt using read_text_file and return its exact content. Do not modify any files.",
-            AgentExecutionMode.PlanOnly, ModelProviderId: provider.Id);
-        using CancellationTokenSource timeout = new(TimeSpan.FromMinutes(2));
 
         // Act
-        List<AgentRunEvent> events = [];
-        await foreach (AgentRunEvent evt in adapter.RunAsync(request, timeout.Token).ConfigureAwait(false))
-        {
-            events.Add(evt);
-        }
+        ChatClientFactory.ValidateConfiguration(provider);
 
         // Assert
-        Assert.IsFalse(events.OfType<RunFailedEvent>().Any(), string.Join("; ", events.OfType<RunFailedEvent>().Select(static failed => failed.Message)));
-        Assert.IsTrue(events.OfType<RunCompletedEvent>().Any());
-        Assert.Contains(proof, string.Concat(events.OfType<TextDeltaEvent>().Select(static delta => delta.Delta)));
-        Assert.IsFalse(events.OfType<FileChangedEvent>().Any());
+        ModelProviderConfig[] invalid =
+        [
+            provider with { EndpointType = ModelEndpointType.Custom },
+            provider with { BaseUrl = $"https://{domain}" },
+            provider with { BaseUrl = $"https://spoof{domain}" },
+            provider with { BaseUrl = $"https://resource.{domain}.example.com" },
+            provider with { BaseUrl = $"https://resource.{domain}:8443" },
+            provider with { TenantId = "11111111-1111-1111-1111-111111111111" },
+            provider with { ClientId = "22222222-2222-2222-2222-222222222222" },
+            provider with { SubscriptionId = "33333333-3333-3333-3333-333333333333" },
+        ];
+        foreach (ModelProviderConfig config in invalid)
+        {
+            Assert.ThrowsExactly<ArgumentException>(() => ChatClientFactory.ValidateConfiguration(config));
+        }
     }
 
     [TestMethod]
-    public async Task AzureProvider_AuthenticationSwitchClearsSecretAndUsesLocalBridgeAsync()
+    [DataRow(ModelApiFormat.OpenAIChatCompletions, "/openai/v1/chat/completions")]
+    [DataRow(ModelApiFormat.OpenAIResponses, "/openai/v1/responses")]
+    [DataRow(ModelApiFormat.AnthropicMessages, "/anthropic/v1/messages")]
+    public async Task DefaultAzureCredential_UsesBearerTokenInsteadOfSavedSecretAsync(ModelApiFormat format, string route)
     {
         // Arrange
-        ModelProviderConfig provider = new("azure-service", "Azure", ModelProviderType.AzureOpenAI,
-            "https://resource.openai.azure.com", "deployment", true, DateTimeOffset.UtcNow);
+        ModelProviderConfig provider = new("azure-default", "Azure", format,
+            "https://resource.openai.azure.com", "deployment", true, DateTimeOffset.UtcNow)
+        {
+            EndpointType = ModelEndpointType.Azure,
+            AuthenticationMethod = ModelAuthenticationMethod.DefaultAzureCredential,
+        };
         InMemoryModelSecretStore secrets = new();
+        secrets.SetSecret(provider.Id, "old-secret");
         using FakeAzureHandler handler = new();
-        ChatClientFactory factory = new(secrets, new FakeHttpClientFactory(handler));
-        ModelProviderService service = new(this._store, secrets, factory);
-        await service.CreateAsync(provider, CancellationToken.None).ConfigureAwait(false);
-        service.SetSecret(provider.Id, "test-old-api-key");
+        FixedAzureCredential credential = new();
+        ChatClientFactory factory = CreateFactory(secrets, new FakeHttpClientFactory(handler),
+            TokenModelAuthentication.CreateDefaultAzureStrategy(() => credential));
 
         // Act
-        ModelProviderConfig saved = await service.UpdateAsync(provider.Id,
-            provider with { AuthenticationMethod = ModelAuthenticationMethod.AzureCli }, CancellationToken.None).ConfigureAwait(false);
-        ExternalAgentEnvironmentResolver resolver = new(this._store, secrets, new HostRuntimeEndpoint("http://127.0.0.1:7845", "host-test-token"));
-        IReadOnlyDictionary<string, string>? environment = await resolver.ResolveAsync("claude-code",
-            new AgentRunRequest(Guid.CreateVersion7(), this._tempDir, "Hello", AgentExecutionMode.PlanOnly, ModelProviderId: provider.Id)).ConfigureAwait(false);
+        using IChatClient client = factory.CreateClient(provider);
+        ChatResponse response = await client.GetResponseAsync("Hello").ConfigureAwait(false);
 
         // Assert
-        Assert.AreEqual(ModelAuthenticationMethod.AzureCli, saved.AuthenticationMethod);
-        Assert.IsFalse(secrets.HasSecret(provider.Id));
-        Assert.IsNotNull(environment);
-        Assert.AreEqual("http://127.0.0.1:7845/compat/anthropic/azure-service", environment["ANTHROPIC_BASE_URL"]);
-        Assert.AreEqual("host-test-token", environment["ANTHROPIC_API_KEY"]);
-        Assert.IsFalse(environment.Values.Contains("test-old-api-key"));
+        Assert.AreEqual("OK", response.Text);
+        Assert.AreEqual(route, handler.Requests.Single().Path);
+        CollectionAssert.AreEqual(new[] { "Authorization:Bearer controlled-azure-token" }, handler.Credentials.Single());
+        CollectionAssert.AreEqual(new[] { "https://cognitiveservices.azure.com/.default" }, credential.Scopes);
     }
 
-    private sealed class FakeAzureHandler(string? toolName = null, string? toolArguments = null) : HttpMessageHandler
+    [TestMethod]
+    [DataRow(ModelApiFormat.OpenAIChatCompletions, ModelEndpointType.OpenAI, "/v1/chat/completions", "Authorization")]
+    [DataRow(ModelApiFormat.OpenAIResponses, ModelEndpointType.OpenAI, "/v1/responses", "Authorization")]
+    [DataRow(ModelApiFormat.AnthropicMessages, ModelEndpointType.Anthropic, "/v1/messages", "x-api-key")]
+    [DataRow(ModelApiFormat.GeminiGenerateContent, ModelEndpointType.Google, "/v1/models/test-model:generateContent", "x-goog-api-key")]
+    [DataRow(ModelApiFormat.OpenAIChatCompletions, ModelEndpointType.Azure, "/openai/v1/chat/completions", "Authorization")]
+    [DataRow(ModelApiFormat.AnthropicMessages, ModelEndpointType.Azure, "/anthropic/v1/messages", "x-api-key")]
+    public async Task Protocols_SendExpectedRoutesAndSingleCredentialAsync(ModelApiFormat format, ModelEndpointType endpointType, string route, string header)
     {
-        public List<(string Path, string? Key, bool HasApiVersion, bool HasBearer, string? Model, string Body)> Requests { get; } = [];
+        // Arrange
+        ModelProviderConfig provider = new("protocol", "Protocol", format,
+            endpointType == ModelEndpointType.Azure ? "https://resource.example" : null, "test-model", true, DateTimeOffset.UtcNow)
+        {
+            EndpointType = endpointType,
+        };
+        InMemoryModelSecretStore secrets = new();
+        secrets.SetSecret(provider.Id, "test-secret");
+        using FakeAzureHandler handler = new();
+        ChatClientFactory factory = CreateFactory(secrets, new FakeHttpClientFactory(handler));
+
+        // Act
+        using IChatClient client = factory.CreateClient(provider);
+        ChatResponse response = await client.GetResponseAsync("Hello").ConfigureAwait(false);
+
+        // Assert
+        Assert.AreEqual("OK", response.Text);
+        Assert.HasCount(1, handler.Requests);
+        Assert.AreEqual(route, handler.Requests[0].Path);
+        Assert.AreEqual("test-secret", handler.Requests[0].Key);
+        Assert.HasCount(1, handler.Credentials[0]);
+        StringAssert.StartsWith(handler.Credentials[0][0], header + ":");
+        Assert.AreEqual("test-model", handler.Requests[0].Model);
+    }
+
+    [TestMethod]
+    [DataRow(ModelApiFormat.OpenAIChatCompletions)]
+    [DataRow(ModelApiFormat.OpenAIResponses)]
+    [DataRow(ModelApiFormat.AnthropicMessages)]
+    public async Task AnonymousCustomEndpoints_SendNoCredentialAsync(ModelApiFormat format)
+    {
+        // Arrange
+        ModelProviderConfig provider = new("anonymous", "Anonymous", format, "https://custom.example/v1", "test-model", true, DateTimeOffset.UtcNow)
+        {
+            AuthenticationMethod = ModelAuthenticationMethod.None,
+        };
+        InMemoryModelSecretStore secrets = new();
+        secrets.SetSecret(provider.Id, "must-not-be-sent");
+        using FakeAzureHandler handler = new();
+        ChatClientFactory factory = CreateFactory(secrets, new FakeHttpClientFactory(handler));
+
+        // Act
+        using IChatClient client = factory.CreateClient(provider);
+        ChatResponse response = await client.GetResponseAsync("Hello").ConfigureAwait(false);
+
+        // Assert
+        Assert.AreEqual("OK", response.Text);
+        Assert.HasCount(1, handler.Requests);
+        Assert.HasCount(0, handler.Credentials[0]);
+    }
+
+    [TestMethod]
+    [DataRow(ModelApiFormat.OpenAIChatCompletions)]
+    [DataRow(ModelApiFormat.AnthropicMessages)]
+    public async Task AuthenticationStrategy_IsIndependentAndRunsForEveryRetryAsync(ModelApiFormat format)
+    {
+        // Arrange
+        ModelProviderConfig provider = new("signed", "Signed", format, "https://signed.example/v1", "test-model", true, DateTimeOffset.UtcNow);
+        using FakeAzureHandler handler = new() { FailuresRemaining = 1 };
+        FakeHttpClientFactory httpFactory = new(handler);
+        CountingAuthenticationStrategy strategy = new();
+        ChatClientFactory factory = new(new ModelConnectionResolver(new InMemoryModelSecretStore(), [strategy]),
+            [new OpenAIChatClientProvider(httpFactory), new ClaudeMessagesChatClientProvider(httpFactory)]);
+
+        // Act
+        using IChatClient client = factory.CreateClient(provider);
+        ChatResponse response = await client.GetResponseAsync("Hello").ConfigureAwait(false);
+
+        // Assert
+        Assert.AreEqual("OK", response.Text);
+        Assert.HasCount(2, handler.Requests);
+        CollectionAssert.AreEqual(new[] { "signature-1", "signature-2" }, handler.Signatures.ToArray());
+        Assert.IsTrue(handler.Credentials.All(static credentials => credentials.Count == 0));
+    }
+
+    [TestMethod]
+    public void Registries_RejectDuplicatesAndUnsupportedProtocols()
+    {
+        // Arrange
+        InMemoryModelSecretStore secrets = new();
+        using FakeAzureHandler handler = new();
+        FakeHttpClientFactory httpFactory = new(handler);
+        NoneModelAuthenticationStrategy strategy = new();
+        ModelConnectionResolver resolver = new(secrets, [strategy]);
+        OpenAIChatClientProvider provider = new(httpFactory);
+        ChatClientFactory factory = new(resolver, [provider]);
+        ModelProviderConfig config = new("missing", "Missing", ModelApiFormat.OpenAIResponses, "https://custom.example/v1", "model", true, DateTimeOffset.UtcNow)
+        {
+            AuthenticationMethod = ModelAuthenticationMethod.None,
+        };
+
+        // Act
+        Assert.ThrowsExactly<ArgumentException>(() => new ModelConnectionResolver(secrets, [strategy, strategy]));
+        Assert.ThrowsExactly<ArgumentException>(() => new ChatClientFactory(resolver, [provider, provider]));
+
+        // Assert
+        Assert.ThrowsExactly<NotSupportedException>(() => factory.CreateClient(config));
+        Assert.HasCount(0, handler.Requests);
+    }
+
+    [TestMethod]
+    [DataRow(ModelApiFormat.OpenAIChatCompletions)]
+    [DataRow(ModelApiFormat.OpenAIResponses)]
+    [DataRow(ModelApiFormat.AnthropicMessages)]
+    [DataRow(ModelApiFormat.GeminiGenerateContent)]
+    public async Task Protocols_ParseStreamingTextAsync(ModelApiFormat format)
+    {
+        // Arrange
+        ModelProviderConfig config = new("stream", "Stream", format, "https://custom.example/v1", "test-model", true, DateTimeOffset.UtcNow);
+        InMemoryModelSecretStore secrets = new();
+        secrets.SetSecret(config.Id, "test-secret");
+        using FakeAzureHandler handler = new();
+        using IChatClient client = CreateFactory(secrets, new FakeHttpClientFactory(handler)).CreateClient(config);
+        StringBuilder text = new();
+
+        // Act
+        await foreach (ChatResponseUpdate update in client.GetStreamingResponseAsync("Hello"))
+        {
+            text.Append(update.Text);
+        }
+
+        // Assert
+        Assert.AreEqual("OK", text.ToString());
+        Assert.HasCount(1, handler.Requests);
+        Assert.HasCount(1, handler.Credentials[0]);
+    }
+
+    [TestMethod]
+    [DataRow(ModelApiFormat.OpenAIChatCompletions)]
+    [DataRow(ModelApiFormat.OpenAIResponses)]
+    [DataRow(ModelApiFormat.AnthropicMessages)]
+    [DataRow(ModelApiFormat.GeminiGenerateContent)]
+    public async Task Protocols_ParseToolCallsAndSendResultsAsync(ModelApiFormat format)
+    {
+        // Arrange
+        ModelProviderConfig config = new("tools", "Tools", format, "https://custom.example/v1", "test-model", true, DateTimeOffset.UtcNow);
+        InMemoryModelSecretStore secrets = new();
+        secrets.SetSecret(config.Id, "test-secret");
+        using FakeAzureHandler handler = new() { ReturnToolCall = true };
+        using IChatClient client = CreateFactory(secrets, new FakeHttpClientFactory(handler)).CreateClient(config);
+        List<ChatMessage> messages = [new(ChatRole.User, "Read report.md")];
+        ChatOptions options = new() { Tools = [AIFunctionFactory.Create((string path) => path, "read_file")] };
+
+        // Act
+        ChatResponse first = await client.GetResponseAsync(messages, options).ConfigureAwait(false);
+        FunctionCallContent call = first.Messages.SelectMany(message => message.Contents).OfType<FunctionCallContent>().Single();
+        messages.AddRange(first.Messages);
+        messages.Add(new(ChatRole.Tool, [new FunctionResultContent(call.CallId, "file-content")]));
+        ChatResponse second = await client.GetResponseAsync(messages, options).ConfigureAwait(false);
+
+        // Assert
+        Assert.AreEqual("read_file", call.Name);
+        Assert.AreEqual("report.md", call.Arguments!["path"]?.ToString());
+        Assert.AreEqual("OK", second.Text);
+        Assert.HasCount(2, handler.Bodies);
+        StringAssert.Contains(handler.Bodies[0], "read_file");
+        StringAssert.Contains(handler.Bodies[1], "file-content");
+        StringAssert.Contains(handler.Bodies[1], "read_file");
+        Assert.IsTrue(handler.Credentials.All(credentials => credentials.Count == 1));
+    }
+
+    [TestMethod]
+    [DataRow(0, 0, 0)]
+    [DataRow(10, 4, 14)]
+    [DataRow(10, -1, -1)]
+    public async Task RunUsage_AggregatesCompleteCallsWithoutCountingRepeatedReadingsAsync(int first, int second, int expected)
+    {
+        // Arrange
+        ModelProviderConfig config = new("usage", "Usage", ModelApiFormat.OpenAIChatCompletions, "https://custom.example/v1", "requested-model", true, DateTimeOffset.UtcNow);
+        InMemoryModelSecretStore secrets = new();
+        secrets.SetSecret(config.Id, "test-secret");
+        using FakeAzureHandler handler = new();
+        handler.StreamTokenTotals.Enqueue(first);
+        handler.StreamTokenTotals.Enqueue(second);
+        using RunUsageChatClient client = new(CreateFactory(secrets, new FakeHttpClientFactory(handler)).CreateClient(config), "requested-model");
+
+        // Act
+        foreach (string prompt in new[] { "First", "Second" })
+        {
+            await foreach (ChatResponseUpdate update in client.GetStreamingResponseAsync(prompt))
+            {
+                Assert.IsTrue(update.Text is "" or "OK");
+            }
+        }
+
+        RunCompletedEvent completed = client.Complete();
+
+        // Assert
+        Assert.AreEqual("test-model", completed.ModelId);
+        Assert.AreEqual(expected < 0 ? (long?)null : expected, completed.TotalTokenCount);
+    }
+
+    [TestMethod]
+    public async Task RunTodoTool_PublishesFullValidatedSnapshotAndAllowsEmptyListAsync()
+    {
+        // Arrange
+        List<AgentRunEvent> events = [];
+        AIFunction tool = new PeonyRunTodoTool(events.Add).Create();
+        AIFunctionArguments Arguments(string status) => new()
+        {
+            ["items"] = JsonSerializer.SerializeToElement(new[] { new { content = "Read files", status } }),
+        };
+
+        // Act
+        await tool.InvokeAsync(Arguments("in_progress")).ConfigureAwait(false);
+        await tool.InvokeAsync(Arguments("unknown")).ConfigureAwait(false);
+        await tool.InvokeAsync(new() { ["items"] = JsonSerializer.SerializeToElement(Array.Empty<RunTodoItem>()) }).ConfigureAwait(false);
+
+        // Assert
+        Assert.HasCount(2, events);
+        RunTodoUpdatedEvent plan = Assert.IsInstanceOfType<RunTodoUpdatedEvent>(events[0]);
+        Assert.AreEqual(new RunTodoItem("Read files", "in_progress"), plan.Items.Single());
+        Assert.IsEmpty(Assert.IsInstanceOfType<RunTodoUpdatedEvent>(events[1]).Items);
+    }
+
+    private static ChatClientFactory CreateFactory(IModelSecretStore secrets, IHttpClientFactory httpFactory,
+        IModelAuthenticationStrategy? defaultAzureStrategy = null) => new(
+        new ModelConnectionResolver(secrets, [new NoneModelAuthenticationStrategy(), new ApiKeyModelAuthenticationStrategy(),
+            new AzureCliModelAuthenticationStrategy(), new ClientSecretModelAuthenticationStrategy(),
+            .. defaultAzureStrategy is null ? [] : new[] { defaultAzureStrategy }]),
+        [new OpenAIChatClientProvider(httpFactory), new OpenAIResponsesChatClientProvider(httpFactory),
+            new ClaudeMessagesChatClientProvider(httpFactory), new GeminiGenerateContentChatClientProvider(httpFactory)]);
+
+    private sealed class FixedAzureCredential : TokenCredential
+    {
+        public string[] Scopes { get; private set; } = [];
+
+        public override AccessToken GetToken(TokenRequestContext requestContext, CancellationToken cancellationToken)
+        {
+            this.Scopes = requestContext.Scopes;
+            return new AccessToken("controlled-azure-token", DateTimeOffset.UtcNow.AddMinutes(5));
+        }
+
+        public override ValueTask<AccessToken> GetTokenAsync(TokenRequestContext requestContext, CancellationToken cancellationToken) =>
+            ValueTask.FromResult(this.GetToken(requestContext, cancellationToken));
+    }
+
+    private sealed class FakeAzureHandler : HttpMessageHandler
+    {
+        public List<(string Path, string? Key, bool HasApiVersion, bool HasBearer, string? Model)> Requests { get; } = [];
+
+        public List<List<string>> Credentials { get; } = [];
+
+        public List<string?> Signatures { get; } = [];
+
+        public int FailuresRemaining { get; set; }
+
+        public bool ReturnToolCall { get; set; }
+
+        public List<string> Bodies { get; } = [];
+
+        public Queue<int> StreamTokenTotals { get; } = new();
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             string body = await request.Content!.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+            this.Bodies.Add(body);
             using JsonDocument document = JsonDocument.Parse(body);
+            string? model = document.RootElement.TryGetProperty("model", out JsonElement modelElement) ? modelElement.GetString() :
+                request.RequestUri!.AbsolutePath.Split("/models/", StringSplitOptions.None)[1].Split(':')[0];
+            List<string> credentials = request.Headers.Where(static header => header.Key.Equals("Authorization", StringComparison.OrdinalIgnoreCase)
+                || header.Key.Equals("api-key", StringComparison.OrdinalIgnoreCase) || header.Key.Equals("x-api-key", StringComparison.OrdinalIgnoreCase)
+                || header.Key.Equals("x-goog-api-key", StringComparison.OrdinalIgnoreCase)).SelectMany(static header => header.Value.Select(value => header.Key + ":" + value)).ToList();
+            this.Credentials.Add(credentials);
+            this.Signatures.Add(request.Headers.TryGetValues("X-Test-Signature", out IEnumerable<string>? signatures) ? signatures.Single() : null);
             this.Requests.Add((request.RequestUri!.AbsolutePath,
-                request.Headers.Authorization?.Parameter,
+                request.Headers.Authorization?.Parameter ?? credentials.SingleOrDefault()?.Split(':', 2)[1],
                 request.RequestUri.Query.Contains("api-version=", StringComparison.Ordinal),
-                request.Headers.Authorization is not null, document.RootElement.GetProperty("model").GetString(), body));
-            if (toolName is not null)
+                request.Headers.Authorization is not null, model));
+
+            if (this.FailuresRemaining > 0)
             {
-                Assert.IsTrue(this.Requests.Count <= 2, "Unexpected additional model call.");
-                bool callsTool = this.Requests.Count == 1;
-                object item = callsTool
-                    ? new { type = "function_call", id = "fc-file", call_id = "call-file", name = toolName, arguments = toolArguments, status = "completed" }
-                    : new { type = "message", id = "msg-file", role = "assistant", status = "completed", content = new[] { new { type = "output_text", text = "Harness completed.", annotations = Array.Empty<object>() } } };
-                object response = new { id = "resp-file", @object = "response", created_at = 1700000000, model = "gpt-6.2-sol", status = "completed", output = new[] { item } };
-                StringBuilder sse = new();
-                AppendEvent("response.created", new { type = "response.created", response = new { id = "resp-file", @object = "response", created_at = 1700000000, model = "gpt-6.2-sol", status = "in_progress", output = Array.Empty<object>() } });
-                AppendEvent("response.output_item.added", new { type = "response.output_item.added", output_index = 0, item });
-                if (callsTool)
+                this.FailuresRemaining--;
+                HttpResponseMessage retry = new(HttpStatusCode.TooManyRequests) { Content = new StringContent("{}", Encoding.UTF8, "application/json") };
+                retry.Headers.TryAddWithoutValidation("Retry-After", "0");
+                return retry;
+            }
+
+            bool streaming = document.RootElement.TryGetProperty("stream", out JsonElement stream) && stream.GetBoolean()
+                || request.RequestUri.AbsolutePath.EndsWith(":streamGenerateContent", StringComparison.Ordinal);
+            if (streaming)
+            {
+                string events = request.RequestUri.AbsolutePath switch
                 {
-                    AppendEvent("response.function_call_arguments.delta", new { type = "response.function_call_arguments.delta", item_id = "fc-file", output_index = 0, delta = toolArguments });
-                    AppendEvent("response.function_call_arguments.done", new { type = "response.function_call_arguments.done", item_id = "fc-file", output_index = 0, arguments = toolArguments });
-                }
-                else
+                    string path when path.EndsWith("/chat/completions", StringComparison.Ordinal) => "data: {\"id\":\"chat-test\",\"object\":\"chat.completion.chunk\",\"created\":1700000000,\"model\":\"test-model\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"OK\"},\"finish_reason\":null}]}\n\ndata: [DONE]\n\n",
+                    string path when path.EndsWith("/responses", StringComparison.Ordinal) => "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"sequence_number\":1,\"item_id\":\"msg-test\",\"output_index\":0,\"content_index\":0,\"delta\":\"OK\"}\n\n",
+                    string path when path.EndsWith("/messages", StringComparison.Ordinal) => "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg-test\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"test-model\",\"content\":[],\"stop_reason\":null,\"stop_sequence\":null,\"usage\":{\"input_tokens\":1,\"output_tokens\":0}}}\n\nevent: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"OK\"}}\n\nevent: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n",
+                    _ => "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"OK\"}]},\"finishReason\":\"STOP\"}],\"modelVersion\":\"test-model\"}\n\n",
+                };
+                if (this.StreamTokenTotals.TryDequeue(out int total) && total >= 0)
                 {
-                    AppendEvent("response.output_text.delta", new { type = "response.output_text.delta", item_id = "msg-file", output_index = 0, content_index = 0, delta = "Harness completed." });
-                    AppendEvent("response.output_text.done", new { type = "response.output_text.done", item_id = "msg-file", output_index = 0, content_index = 0, text = "Harness completed." });
+                    string usage = "data: " + JsonSerializer.Serialize(new
+                    {
+                        id = "chat-test",
+                        @object = "chat.completion.chunk",
+                        created = 1700000000,
+                        model = "test-model",
+                        choices = Array.Empty<object>(),
+                        usage = new { prompt_tokens = total, completion_tokens = 0, total_tokens = total },
+                    }) + "\n\n";
+                    events = events.Replace("data: [DONE]", usage + usage + "data: [DONE]", StringComparison.Ordinal);
                 }
 
-                AppendEvent("response.output_item.done", new { type = "response.output_item.done", output_index = 0, item });
-                AppendEvent("response.completed", new { type = "response.completed", response });
-                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(sse.ToString(), Encoding.UTF8, "text/event-stream") };
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(events, Encoding.UTF8, "text/event-stream") };
+            }
 
-                void AppendEvent(string eventName, object payload) => sse.Append("event: ").Append(eventName)
-                    .Append("\ndata: ").Append(JsonSerializer.Serialize(payload)).Append("\n\n");
+            if (this.ReturnToolCall && this.Requests.Count == 1)
+            {
+                string toolResponse = request.RequestUri.AbsolutePath switch
+                {
+                    string path when path.EndsWith("/chat/completions", StringComparison.Ordinal) => """
+                        {"id":"chat-test","object":"chat.completion","created":1700000000,"model":"test-model","choices":[{"index":0,"message":{"role":"assistant","tool_calls":[{"id":"call-test","type":"function","function":{"name":"read_file","arguments":"{\"path\":\"report.md\"}"}}]},"finish_reason":"tool_calls"}]}
+                        """,
+                    string path when path.EndsWith("/responses", StringComparison.Ordinal) => """
+                        {"id":"resp-test","object":"response","created_at":1700000000,"model":"test-model","status":"completed","output":[{"type":"function_call","id":"fc-test","call_id":"call-test","name":"read_file","arguments":"{\"path\":\"report.md\"}","status":"completed"}],"usage":{"input_tokens":1,"output_tokens":1,"total_tokens":2}}
+                        """,
+                    string path when path.EndsWith("/messages", StringComparison.Ordinal) => """
+                        {"id":"msg-test","type":"message","role":"assistant","model":"test-model","content":[{"type":"tool_use","id":"call-test","name":"read_file","input":{"path":"report.md"}}],"stop_reason":"tool_use","stop_sequence":null,"usage":{"input_tokens":1,"output_tokens":1}}
+                        """,
+                    _ => """
+                        {"candidates":[{"content":{"role":"model","parts":[{"functionCall":{"id":"call-test","name":"read_file","args":{"path":"report.md"}}}]},"finishReason":"STOP"}],"modelVersion":"test-model"}
+                        """,
+                };
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(toolResponse, Encoding.UTF8, "application/json") };
+            }
+
+            if (request.RequestUri.AbsolutePath.EndsWith("/messages", StringComparison.Ordinal))
+            {
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("""
+                        {"id":"msg-test","type":"message","role":"assistant","model":"test-model","content":[{"type":"text","text":"OK"}],"stop_reason":"end_turn","stop_sequence":null,"usage":{"input_tokens":1,"output_tokens":1}}
+                        """, Encoding.UTF8, "application/json"),
+                };
+            }
+
+            if (request.RequestUri.AbsolutePath.EndsWith(":generateContent", StringComparison.Ordinal))
+            {
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("""
+                        {"candidates":[{"content":{"role":"model","parts":[{"text":"OK"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":1,"candidatesTokenCount":1,"totalTokenCount":2},"modelVersion":"test-model"}
+                        """, Encoding.UTF8, "application/json"),
+                };
             }
 
             return new HttpResponseMessage(HttpStatusCode.OK)
@@ -658,41 +661,226 @@ public sealed class PeonyMafAndModelsTests
         }
     }
 
+    private sealed class CountingAuthenticationStrategy : IModelAuthenticationStrategy
+    {
+        public ModelAuthenticationMethod AuthenticationMethod => ModelAuthenticationMethod.ApiKey;
+
+        public ModelAuthentication Resolve(ModelProviderConfig config, string? secret) => new CountingAuthentication();
+
+        private sealed class CountingAuthentication : ModelAuthentication
+        {
+            private int _requests;
+
+            public override ValueTask AuthenticateAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+            {
+                request.Headers.Add("X-Test-Signature", "signature-" + Interlocked.Increment(ref this._requests));
+                return ValueTask.CompletedTask;
+            }
+        }
+    }
+
+    [TestMethod]
+    public void AzureAIProject_ValidatesProjectPathAndResolvesProtocolEndpoint()
+    {
+        // Arrange
+        InMemoryModelSecretStore secretStore = new();
+        secretStore.SetSecrets("proj-claude", new Dictionary<string, string> { ["clientSecret"] = "test-secret" });
+        ModelConnectionResolver resolver = new(secretStore, [new ClientSecretModelAuthenticationStrategy(), new ApiKeyModelAuthenticationStrategy()]);
+        ModelProviderConfig validClaude = new(
+            "proj-claude",
+            "Foundry Project Claude",
+            ModelApiFormat.AnthropicMessages,
+            "https://example-foundry.services.ai.azure.com/api/projects/demo-project",
+            "claude-sonnet-5.5",
+            true,
+            DateTimeOffset.UtcNow)
+        {
+            EndpointType = ModelEndpointType.Azure,
+            AuthenticationMethod = ModelAuthenticationMethod.ClientSecret,
+            Options = new Dictionary<string, string>
+            {
+                [ModelProviderConfig.TenantIdOptionKey] = "11111111-1111-1111-1111-111111111111",
+                [ModelProviderConfig.ClientIdOptionKey] = "22222222-2222-2222-2222-222222222222",
+            },
+        };
+        ModelProviderConfig invalidSubpath = validClaude with { BaseUrl = "https://example-foundry.services.ai.azure.com/openai/v1" };
+
+        // Act
+        ModelConnectionContext connection = resolver.Resolve(validClaude);
+
+        // Assert
+        Assert.AreEqual(new Uri("https://example-foundry.services.ai.azure.com/anthropic/"), connection.Endpoint);
+        Assert.ThrowsExactly<ArgumentException>(() => ChatClientFactory.ValidateConfiguration(invalidSubpath));
+    }
+
+    [TestMethod]
+    public void SecretStore_SupportsMultiKeyBundlesAndLegacyPrimaryRead()
+    {
+        // Arrange
+        InMemoryModelSecretStore store = new();
+
+        // Act
+        store.SetSecrets("aws-1", new Dictionary<string, string>
+        {
+            ["accessKeyId"] = "AKIA-TEST",
+            ["secretAccessKey"] = "SECRET-TEST",
+        });
+        IReadOnlyDictionary<string, string> bundle = store.GetSecrets("aws-1");
+        store.SetSecrets("azure-1", new Dictionary<string, string> { ["clientSecret"] = "entra-secret" });
+        string? primary = store.GetSecret("azure-1");
+        store.SetSecrets("aws-1", null);
+
+        // Assert
+        Assert.AreEqual("AKIA-TEST", bundle["accessKeyId"]);
+        Assert.AreEqual("SECRET-TEST", bundle["secretAccessKey"]);
+        Assert.AreEqual("entra-secret", primary);
+        Assert.IsTrue(store.HasSecret("azure-1"));
+        Assert.IsFalse(store.HasSecret("aws-1"));
+        Assert.IsEmpty(store.GetSecrets("aws-1"));
+    }
+
+    [TestMethod]
+    public void ModelProviderCatalog_ExposesPresetsAndAllRegisteredEndpoints()
+    {
+        // Arrange & Act
+        ModelProviderCatalog catalog = ModelProviderCatalogProvider.GetCatalog();
+
+        // Assert
+        Assert.HasCount(9, catalog.Presets);
+        Assert.IsTrue(catalog.Presets.Any(preset => preset.Id == "azure-openai" && preset.Name == "Azure OpenAI" && preset.EndpointType == ModelEndpointType.Azure));
+        Assert.IsTrue(catalog.Presets.Any(preset => preset.Id == "azure-foundry" && preset.Name == "Azure AI Foundry" && preset.EndpointType == ModelEndpointType.Azure));
+        Assert.IsTrue(catalog.Presets.Any(preset => preset.Id == "deepseek" && preset.ApiFormat == ModelApiFormat.OpenAIChatCompletions));
+        Assert.IsTrue(catalog.Presets.Any(preset => preset.Id == "azure-ai-project" && preset.EndpointType == ModelEndpointType.Azure));
+        CollectionAssert.AreEquivalent(
+            Enum.GetValues<ModelEndpointType>(),
+            catalog.Endpoints.Select(endpoint => endpoint.EndpointType).ToArray());
+    }
+
+    [TestMethod]
+    public async Task ExternalAgentEnvironmentResolver_RespectsPeonyOnlyVsRuntimeOrPeonyPoliciesAsync()
+    {
+        // Arrange
+        ModelProviderConfig azureFoundry = new(
+            "provider-azure-1",
+            "Azure Foundry",
+            ModelApiFormat.OpenAIResponses,
+            "https://example-foundry.services.ai.azure.com/",
+            "gpt-6.1-sol",
+            true,
+            DateTimeOffset.UtcNow)
+        {
+            EndpointType = ModelEndpointType.Azure,
+            AuthenticationMethod = ModelAuthenticationMethod.DefaultAzureCredential,
+        };
+        StaticModelProviderRepository repository = new([azureFoundry]);
+        InMemoryModelSecretStore secrets = new();
+        HostRuntimeEndpoint endpoint = new("http://127.0.0.1:19900", "host-token-xyz");
+        ExternalAgentEnvironmentResolver resolver = new(repository, secrets, endpoint);
+        AgentRunRequest implicitRequest = new(Guid.CreateVersion7(), "/tmp", "hi", AgentExecutionMode.PlanOnly);
+        AgentRunRequest explicitRequest = implicitRequest with { ModelProviderId = "provider-azure-1", ModelId = "gpt-6.1-sol" };
+
+        // Act
+        IReadOnlyDictionary<string, string>? claudeNativeEnv = await resolver.ResolveAsync("claude-code", implicitRequest).ConfigureAwait(false);
+        IReadOnlyDictionary<string, string>? claudePeonyEnv = await resolver.ResolveAsync("claude-code", explicitRequest).ConfigureAwait(false);
+        IReadOnlyDictionary<string, string>? copilotNativeEnv = await resolver.ResolveAsync("github-copilot", implicitRequest).ConfigureAwait(false);
+        IReadOnlyDictionary<string, string>? copilotPeonyEnv = await resolver.ResolveAsync("github-copilot", explicitRequest).ConfigureAwait(false);
+        IReadOnlyDictionary<string, string>? piFallbackEnv = await resolver.ResolveAsync("pi-agent", implicitRequest).ConfigureAwait(false);
+
+        // Assert
+        Assert.IsNull(claudeNativeEnv);
+        Assert.IsNotNull(claudePeonyEnv);
+        Assert.AreEqual("http://127.0.0.1:19900/compat/anthropic/provider-azure-1", claudePeonyEnv["ANTHROPIC_BASE_URL"]);
+        Assert.AreEqual("host-token-xyz", claudePeonyEnv["ANTHROPIC_API_KEY"]);
+        Assert.AreEqual("gpt-6.1-sol", claudePeonyEnv["ANTHROPIC_MODEL"]);
+        Assert.IsNull(copilotNativeEnv);
+        Assert.IsNotNull(copilotPeonyEnv);
+        Assert.AreEqual("http://127.0.0.1:19900/compat/anthropic/provider-azure-1", copilotPeonyEnv["PEONYAI_COPILOT_BASE_URL"]);
+        Assert.IsNotNull(piFallbackEnv);
+        Assert.AreEqual("http://127.0.0.1:19900/compat/anthropic/provider-azure-1", piFallbackEnv["PEONYAI_PI_BASE_URL"]);
+    }
+
+    [TestMethod]
+    public async Task BuildPromptWithContextFiles_SupportsAbsolutePathsOutsideWorkspaceAsync()
+    {
+        // Arrange
+        string workspaceDir = Path.Combine(Path.GetTempPath(), $"peony-ctx-ws-{Guid.CreateVersion7():N}");
+        string externalDir = Path.Combine(Path.GetTempPath(), $"peony-ctx-ext-{Guid.CreateVersion7():N}");
+        Directory.CreateDirectory(workspaceDir);
+        Directory.CreateDirectory(externalDir);
+        string externalFile = Path.Combine(externalDir, "notes.txt");
+        await File.WriteAllTextAsync(externalFile, "external-context-payload").ConfigureAwait(false);
+        try
+        {
+            AgentRunRequest request = new(
+                Guid.CreateVersion7(),
+                workspaceDir,
+                "Summarize the attached file.",
+                AgentExecutionMode.PlanOnly,
+                ContextFiles: [externalFile]);
+
+            // Act
+            string prompt = await PeonyAgentAdapter.BuildPromptWithContextFilesAsync(request, CancellationToken.None).ConfigureAwait(false);
+
+            // Assert
+            StringAssert.Contains(prompt, externalFile);
+            StringAssert.Contains(prompt, "external-context-payload");
+            StringAssert.Contains(prompt, "Summarize the attached file.");
+        }
+        finally
+        {
+            Directory.Delete(workspaceDir, true);
+            Directory.Delete(externalDir, true);
+        }
+    }
+
+    [TestMethod]
+    public async Task PeonyAgentAdapter_BuildUserMessageAsync_AttachesImageAsDataContentAsync()
+    {
+        // Arrange
+        string workspaceDir = Path.Combine(Path.GetTempPath(), $"peony-img-ws-{Guid.CreateVersion7():N}");
+        Directory.CreateDirectory(workspaceDir);
+        string pngPath = Path.Combine(workspaceDir, "shot.png");
+        byte[] pngBytes = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
+        await File.WriteAllBytesAsync(pngPath, pngBytes).ConfigureAwait(false);
+        try
+        {
+            AgentRunRequest request = new(
+                Guid.CreateVersion7(),
+                workspaceDir,
+                "Describe this screenshot.",
+                AgentExecutionMode.PlanOnly,
+                ContextFiles: [pngPath]);
+
+            // Act
+            ChatMessage message = await PeonyAgentAdapter.BuildUserMessageAsync(request, CancellationToken.None).ConfigureAwait(false);
+
+            // Assert
+            DataContent? imageContent = message.Contents.OfType<DataContent>().FirstOrDefault();
+            Assert.IsNotNull(imageContent);
+            Assert.AreEqual("image/png", imageContent.MediaType);
+            CollectionAssert.AreEqual(pngBytes, imageContent.Data.ToArray());
+            StringAssert.Contains(message.Text ?? string.Empty, "attached as image");
+        }
+        finally
+        {
+            Directory.Delete(workspaceDir, true);
+        }
+    }
+
+    private sealed class StaticModelProviderRepository(IReadOnlyList<ModelProviderConfig> providers) : IModelProviderRepository
+    {
+        public Task<IReadOnlyList<ModelProviderConfig>> ListModelProvidersAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult(providers);
+
+        public Task<ModelProviderConfig> UpsertModelProviderAsync(ModelProviderConfig config, CancellationToken cancellationToken = default) =>
+            Task.FromResult(config);
+
+        public Task<bool> DeleteModelProviderAsync(string providerId, CancellationToken cancellationToken = default) =>
+            Task.FromResult(false);
+    }
+
     private sealed class FakeHttpClientFactory(HttpMessageHandler handler) : IHttpClientFactory
     {
         public HttpClient CreateClient(string name) => new(handler, disposeHandler: false);
-    }
-
-    private sealed class FakeClaudeSseHandler : HttpMessageHandler
-    {
-        public string? CapturedApiKey { get; private set; }
-
-        public string? CapturedAnthropicVersion { get; private set; }
-
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
-        {
-            this.CapturedApiKey = request.Headers.Authorization?.Scheme.Equals("Bearer", StringComparison.OrdinalIgnoreCase) == true
-                ? request.Headers.Authorization.Parameter
-                : request.Headers.TryGetValues("x-api-key", out IEnumerable<string>? keys) ? keys.FirstOrDefault() : null;
-            this.CapturedAnthropicVersion = request.Headers.TryGetValues("anthropic-version", out IEnumerable<string>? versions) ? versions.FirstOrDefault() : null;
-
-            const string SsePayload = """
-                event: content_block_delta
-                data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Hello from "}}
-
-                event: content_block_delta
-                data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Peony MAF!"}}
-
-                event: message_stop
-                data: {"type":"message_stop"}
-
-                """;
-
-            HttpResponseMessage response = new(HttpStatusCode.OK)
-            {
-                Content = new StringContent(SsePayload, Encoding.UTF8, "text/event-stream"),
-            };
-            return Task.FromResult(response);
-        }
     }
 }

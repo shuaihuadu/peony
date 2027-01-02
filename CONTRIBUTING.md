@@ -10,11 +10,11 @@ flowchart LR
     Main -->|Desktop 相关变更| Release[GitHub prerelease]
 ```
 
-| 分支 | 用途 | 是否允许直接开发 / 推送 | 合并方式 |
-| --- | --- | --- | --- |
-| `dev` | 默认分支，日常开发与集成 | 是 | 直接提交与推送（多人协作或大型实验性改动也可按需开临时分支） |
-| `main` | 稳定与发布分支（受 ruleset 保护） | 否 | `dev -> main` 发布 PR 使用 Merge commit |
-| `hotfix/*` | 紧急生产修复（按需） | 是 | PR 到 `main`，合并后同步回 `dev` |
+| 分支       | 用途                              | 是否允许直接开发 / 推送 | 合并方式                                                     |
+| ---------- | --------------------------------- | ----------------------- | ------------------------------------------------------------ |
+| `dev`      | 默认分支，日常开发与集成          | 是                      | 直接提交与推送（多人协作或大型实验性改动也可按需开临时分支） |
+| `main`     | 稳定与发布分支（受 ruleset 保护） | 否                      | `dev -> main` 发布 PR 使用 Merge commit                      |
+| `hotfix/*` | 紧急生产修复（按需）              | 是                      | PR 到 `main`，合并后同步回 `dev`                             |
 
 `main` 受 GitHub ruleset 保护：禁止删除和强制推送，修改必须通过 Pull Request，并要求 `encoding-check` 成功与 Review 对话全部解决。`dev` 不设保护，便于单人快速迭代。
 
@@ -120,11 +120,13 @@ gh pr create \
 
 ### 5.1 CI/CD 触发规则
 
-| 操作 | `encoding-check` | Desktop 构建 / 发布 | GitHub Pages |
-| --- | --- | --- | --- |
-| 直接 push 到 `dev` | 不触发 | 不触发 | 不触发 |
-| 创建或更新目标为 `main` 的 PR | 必定运行 | 仅改动 `src/app/desktop/**` 或 Desktop workflow 自身时构建三平台 Artifact；不发布 | 不触发 |
-| PR 合入 `main` | 必定运行 | 路径匹配时构建并创建 GitHub prerelease | 路径匹配时构建并部署站点 |
+| 操作                          | `encoding-check` | `backend-check` | Desktop 构建 / 发布                                                               | GitHub Pages             |
+| ----------------------------- | ---------------- | --------------- | --------------------------------------------------------------------------------- | ------------------------ |
+| 直接 push 到 `dev`            | 不触发           | 路径匹配时运行  | 不触发                                                                            | 不触发                   |
+| 创建或更新目标为 `main` 的 PR | 必定运行         | 路径匹配时运行  | 仅改动 `src/app/desktop/**` 或 Desktop workflow 自身时构建三平台 Artifact；不发布 | 不触发                   |
+| PR 合入 `main`                | 必定运行         | 不触发          | 路径匹配时构建并创建 GitHub prerelease                                            | 路径匹配时构建并部署站点 |
+
+目标为 `dev` 的 PR 也按路径触发 [`backend-check`](.github/workflows/backend-check.yml)。它在 Windows runner 上执行 Release 全解构建和后端测试，不执行发布，也不属于当前分支保护的必需检查。
 
 ### 5.2 发布后同步 `dev`
 
@@ -154,8 +156,8 @@ git push origin dev
 仓库内的 AI 工具同样必须遵守本文档，不得因为自动化执行而绕过分支保护：
 
 - [`AGENTS.md`](AGENTS.md) 保存跨 AI 工具通用的分支边界；
-- [`.github/copilot-instructions.md`](.github/copilot-instructions.md) 要求默认 Copilot 在首次编辑前检查并切换到合规短分支；
-- 在 `main` 或 `dev` 上不得直接开始开发；先按第 2 节切换到合适的短生命周期分支。
+- [`.github/copilot-instructions.md`](.github/copilot-instructions.md) 引用本文的 Git 工作流；
+- 按第 2 节在 `dev` 上开发，短生命周期分支按需创建；不得直接在 `main` 上开发。
 - 创建或评审 PR 时，按第 1 节核对 Head / Base 分支流向。
 
 完整流程只在本文档维护。其他 instructions 和 agent 文件只保留必要门禁与本文档链接，禁止复制整套流程，避免多份规则随时间产生冲突。任何 AI 工具都不得临时关闭 ruleset、绕过 required checks、强推受保护分支或替 Owner 降低保护强度。
@@ -165,7 +167,7 @@ git push origin dev
 开始开发：
 
 - [ ] 已切换并更新 `dev`；
-- [ ] 已从 `dev` 创建语义清晰的短生命周期分支；
+- [ ] 如需隔离开发，已从 `dev` 创建语义清晰的短生命周期分支；
 - [ ] 工作区不包含其他任务的遗留修改。
 
 创建 PR 前：

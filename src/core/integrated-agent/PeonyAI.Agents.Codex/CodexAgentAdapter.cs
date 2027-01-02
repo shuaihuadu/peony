@@ -1,0 +1,603 @@
+// Copyright (c) ShuaiHua Du. All rights reserved.
+
+namespace PeonyAI.Agents.Codex;
+
+/// <summary>
+/// OpenAI Codex 本机智能体运行时适配器，支持 <c>codex app-server</c>（JSON-RPC 2.0 双向流式与审批）以及 <c>codex exec --json</c> 事件解析。
+/// </summary>
+/// <param name="processRunner">外部进程运行器。</param>
+/// <param name="jsonRpcClientFactory">Stdio JSON-RPC 客户端工厂。</param>
+/// <param name="approvalPolicy">统一审批决策策略。</param>
+public sealed partial class CodexAgentAdapter(
+    IExternalProcessRunner processRunner,
+    IStdioJsonRpcClientFactory jsonRpcClientFactory,
+    IApprovalPolicy approvalPolicy) : IAgentAdapter, IRuntimeModelCatalogProvider
+{
+    private const string BaseUrlEnvVar = "PEONYAI_CODEX_BASE_URL";
+    private const string ApiKeyEnvVar = "PEONYAI_CODEX_API_KEY";
+    private const string WireApiEnvVar = "PEONYAI_CODEX_WIRE_API";
+    private const string ModelEnvVar = "PEONYAI_CODEX_MODEL";
+
+    private static readonly AgentDescriptor descriptorInstance = new(
+        "codex",
+        "Codex",
+        "OpenAI Codex 本机运行时（支持双向审批）",
+        AgentOrigin.External,
+        "#2563eb",
+        new AgentCapabilities(true, true, true, false));
+
+    /// <inheritdoc />
+    public AgentDescriptor Descriptor => descriptorInstance;
+
+    /// <inheritdoc />
+    public AgentModelSelectionPolicy ModelSelectionPolicy => AgentModelSelectionPolicy.RuntimeOrPeony;
+
+    /// <inheritdoc />
+    public IReadOnlyList<AgentReasoningEffort> DefaultReasoningEfforts =>
+        [AgentReasoningEffort.Low, AgentReasoningEffort.Medium, AgentReasoningEffort.High, AgentReasoningEffort.ExtraHigh];
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<AgentRuntimeModelInfo>> ListRuntimeModelsAsync(CancellationToken cancellationToken = default)
+    {
+        using CancellationTokenSource timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(20));
+
+        IInteractiveProcessSession session = processRunner.StartInteractive(
+            "codex",
+            ["app-server"],
+            Path.GetTempPath(),
+            null,
+            timeout.Token);
+
+        IStdioJsonRpcClient rpcClient = jsonRpcClientFactory.Create(
+            session,
+            onNotification: static _ => { },
+            onServerRequest: static _ => Task.CompletedTask);
+
+        await using (rpcClient.ConfigureAwait(false))
+        {
+            rpcClient.StartReading(timeout.Token);
+            _ = await rpcClient.SendRequestAsync(
+                "initialize",
+                new { clientInfo = new { name = "Peony", version = "0.1.0" } },
+                timeout.Token).ConfigureAwait(false);
+            JsonRpcMessage response = await rpcClient.SendRequestAsync(
+                "model/list",
+                new { },
+                timeout.Token).ConfigureAwait(false);
+            IReadOnlyList<AgentRuntimeModelInfo> rpcModels = response.Result is JsonElement result
+                ? ParseModelListResult(result)
+                : [];
+            return MergeConfiguredModel(rpcModels, TryReadCodexConfigToml());
+        }
+    }
+
+    private static string? TryReadCodexConfigToml()
+    {
+        try
+        {
+            string? codexHome = Environment.GetEnvironmentVariable("CODEX_HOME");
+            string root = !string.IsNullOrWhiteSpace(codexHome)
+                ? codexHome.Trim()
+                : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".codex");
+            string configPath = Path.Combine(root, "config.toml");
+            return File.Exists(configPath) ? File.ReadAllText(configPath) : null;
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// 将本机 <c>~/.codex/config.toml</c> 中配置的默认模型与自定义提供方合并到 <c>model/list</c> 结果中，
+    /// 解决未配置 <c>model_catalog_json</c> 时自定义 Azure/兼容模型未显示或未置顶的问题。
+    /// </summary>
+    /// <param name="rpcModels"><c>codex app-server</c> 返回的模型列表。</param>
+    /// <param name="configToml"><c>config.toml</c> 文本内容。</param>
+    /// <returns>合并并置顶默认模型后的列表。</returns>
+    public static IReadOnlyList<AgentRuntimeModelInfo> MergeConfiguredModel(
+        IReadOnlyList<AgentRuntimeModelInfo> rpcModels,
+        string? configToml)
+    {
+        if (string.IsNullOrWhiteSpace(configToml))
+        {
+            return rpcModels;
+        }
+
+        string? configuredModel = null;
+        string? configuredProvider = null;
+        string? configuredEffort = null;
+        string? providerDisplayName = null;
+        string? currentSection = null;
+
+        foreach (string rawLine in configToml.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries))
+        {
+            string line = rawLine.Trim();
+            if (line.Length == 0 || line.StartsWith('#'))
+            {
+                continue;
+            }
+
+            if (line.StartsWith('[') && line.EndsWith(']'))
+            {
+                currentSection = line[1..^1].Trim();
+                continue;
+            }
+
+            int eq = line.IndexOf('=');
+            if (eq <= 0)
+            {
+                continue;
+            }
+
+            string key = line[..eq].Trim();
+            string val = UnquoteTomlString(line[(eq + 1)..]);
+            if (currentSection is null)
+            {
+                if (string.Equals(key, "model", StringComparison.OrdinalIgnoreCase))
+                {
+                    configuredModel = val;
+                }
+                else if (string.Equals(key, "model_provider", StringComparison.OrdinalIgnoreCase))
+                {
+                    configuredProvider = val;
+                }
+                else if (string.Equals(key, "model_reasoning_effort", StringComparison.OrdinalIgnoreCase))
+                {
+                    configuredEffort = val;
+                }
+            }
+            else if (!string.IsNullOrWhiteSpace(configuredProvider)
+                && string.Equals(currentSection, $"model_providers.{configuredProvider}", StringComparison.OrdinalIgnoreCase)
+                && string.Equals(key, "name", StringComparison.OrdinalIgnoreCase))
+            {
+                providerDisplayName = val;
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(configuredModel))
+        {
+            return rpcModels;
+        }
+
+        List<AgentRuntimeModelInfo> merged = [.. rpcModels];
+        int existingIndex = merged.FindIndex(m => string.Equals(m.Id, configuredModel, StringComparison.OrdinalIgnoreCase));
+        if (existingIndex >= 0)
+        {
+            if (existingIndex > 0)
+            {
+                AgentRuntimeModelInfo existing = merged[existingIndex];
+                merged.RemoveAt(existingIndex);
+                merged.Insert(0, existing);
+            }
+
+            return merged;
+        }
+
+        bool isCustomProvider = !string.IsNullOrWhiteSpace(configuredProvider)
+            && !string.Equals(configuredProvider, "openai", StringComparison.OrdinalIgnoreCase);
+        string display = !string.IsNullOrWhiteSpace(providerDisplayName)
+            ? $"{providerDisplayName} - {configuredModel}"
+            : isCustomProvider
+                ? $"{configuredProvider} - {configuredModel}"
+                : configuredModel;
+        AgentRuntimeModelInfo configuredInfo = new(
+            configuredModel,
+            display,
+            providerDisplayName ?? configuredProvider,
+            [AgentReasoningEffort.Low, AgentReasoningEffort.Medium, AgentReasoningEffort.High, AgentReasoningEffort.ExtraHigh],
+            ParseReasoningEffort(configuredEffort));
+
+        // 若用户配置了自定义 provider 且未提供 model_catalog_json，优先只突出自定义模型，同时保留其余选项便于按需切换。
+        merged.Insert(0, configuredInfo);
+        return merged;
+    }
+
+    private static string UnquoteTomlString(string raw)
+    {
+        string trimmed = raw.Trim();
+        int commentIdx = -1;
+        bool inQuotes = false;
+        for (int i = 0; i < trimmed.Length; i++)
+        {
+            if (trimmed[i] == '"' && (i == 0 || trimmed[i - 1] != '\\'))
+            {
+                inQuotes = !inQuotes;
+            }
+            else if (trimmed[i] == '#' && !inQuotes)
+            {
+                commentIdx = i;
+                break;
+            }
+        }
+
+        if (commentIdx >= 0)
+        {
+            trimmed = trimmed[..commentIdx].Trim();
+        }
+
+        if (trimmed.Length >= 2 && ((trimmed[0] == '"' && trimmed[^1] == '"') || (trimmed[0] == '\'' && trimmed[^1] == '\'')))
+        {
+            return trimmed[1..^1].Trim();
+        }
+
+        return trimmed;
+    }
+
+    /// <summary>
+    /// 解析 <c>codex app-server</c> 返回的 <c>model/list</c> 结果对象。
+    /// </summary>
+    /// <param name="result">JSON-RPC 响应中的 <c>result</c> 节点。</param>
+    /// <returns>解析后的运行时自有模型列表。</returns>
+    public static IReadOnlyList<AgentRuntimeModelInfo> ParseModelListResult(JsonElement result)
+    {
+        JsonElement listElement = default;
+        if (result.ValueKind == JsonValueKind.Array)
+        {
+            listElement = result;
+        }
+        else if (result.ValueKind == JsonValueKind.Object)
+        {
+            if (result.TryGetProperty("data", out JsonElement dataProp) && dataProp.ValueKind == JsonValueKind.Array)
+            {
+                listElement = dataProp;
+            }
+            else if (result.TryGetProperty("models", out JsonElement modelsProp) && modelsProp.ValueKind == JsonValueKind.Array)
+            {
+                listElement = modelsProp;
+            }
+        }
+
+        if (listElement.ValueKind != JsonValueKind.Array)
+        {
+            return [];
+        }
+
+        List<AgentRuntimeModelInfo> models = [];
+        HashSet<string> seen = new(StringComparer.OrdinalIgnoreCase);
+        foreach (JsonElement item in listElement.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.Object)
+            {
+                continue;
+            }
+
+            string? id = item.TryGetProperty("id", out JsonElement idProp) && idProp.ValueKind == JsonValueKind.String
+                ? idProp.GetString()?.Trim()
+                : item.TryGetProperty("model", out JsonElement modelProp) && modelProp.ValueKind == JsonValueKind.String
+                    ? modelProp.GetString()?.Trim()
+                    : null;
+            if (string.IsNullOrWhiteSpace(id) || !seen.Add(id))
+            {
+                continue;
+            }
+
+            string displayName = item.TryGetProperty("displayName", out JsonElement nameProp) && nameProp.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(nameProp.GetString())
+                ? nameProp.GetString()!.Trim()
+                : id;
+            string? description = item.TryGetProperty("description", out JsonElement descProp) && descProp.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(descProp.GetString())
+                ? descProp.GetString()!.Trim()
+                : null;
+            IReadOnlyList<AgentReasoningEffort>? efforts = ParseSupportedEfforts(item);
+            AgentReasoningEffort? defaultEffort = item.TryGetProperty("defaultReasoningEffort", out JsonElement defProp) && defProp.ValueKind == JsonValueKind.String
+                ? ParseReasoningEffort(defProp.GetString())
+                : null;
+            bool isDefault = item.TryGetProperty("isDefault", out JsonElement isDefaultProp)
+                && isDefaultProp.ValueKind == JsonValueKind.True;
+            AgentRuntimeModelInfo parsedModel = new(id, displayName, description, efforts, defaultEffort);
+            if (isDefault)
+            {
+                models.Insert(0, parsedModel);
+            }
+            else
+            {
+                models.Add(parsedModel);
+            }
+        }
+
+        return models;
+    }
+
+    /// <summary>
+    /// 构造启动 <c>codex app-server</c> 时的命令行参数（含可选的 Peony 模型覆盖项）。
+    /// </summary>
+    /// <param name="request">任务执行请求。</param>
+    /// <returns>命令行参数列表。</returns>
+    public static IReadOnlyList<string> BuildAppServerArguments(AgentRunRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+
+        List<string> args = ["app-server"];
+        if (request.EnvironmentVariables is not null
+            && request.EnvironmentVariables.TryGetValue(BaseUrlEnvVar, out string? baseUrl)
+            && !string.IsNullOrWhiteSpace(baseUrl))
+        {
+            string wireApi = request.EnvironmentVariables.TryGetValue(WireApiEnvVar, out string? configuredWire)
+                && !string.IsNullOrWhiteSpace(configuredWire)
+                ? configuredWire.Trim()
+                : "responses";
+            string? model = !string.IsNullOrWhiteSpace(request.ModelId)
+                ? request.ModelId.Trim()
+                : request.EnvironmentVariables.TryGetValue(ModelEnvVar, out string? envModel)
+                    ? envModel?.Trim()
+                    : null;
+
+            args.Add("-c");
+            args.Add("model_provider=\"peony\"");
+            args.Add("-c");
+            args.Add("model_providers.peony.name=\"Peony\"");
+            args.Add("-c");
+            args.Add($"model_providers.peony.base_url={JsonSerializer.Serialize(baseUrl.Trim())}");
+            args.Add("-c");
+            args.Add($"model_providers.peony.wire_api={JsonSerializer.Serialize(wireApi)}");
+            args.Add("-c");
+            args.Add("model_providers.peony.supports_websockets=false");
+            if (request.EnvironmentVariables.ContainsKey(ApiKeyEnvVar))
+            {
+                args.Add("-c");
+                args.Add($"model_providers.peony.env_key=\"{ApiKeyEnvVar}\"");
+            }
+
+            if (!string.IsNullOrWhiteSpace(model))
+            {
+                args.Add("-c");
+                args.Add($"model={JsonSerializer.Serialize(model)}");
+            }
+        }
+
+        return args;
+    }
+
+    /// <inheritdoc />
+    public Task<AgentAvailability> CheckAvailabilityAsync(CancellationToken cancellationToken = default)
+    {
+        return processRunner.ProbeAsync(
+            "codex",
+            "--version",
+            "Install OpenAI Codex CLI (`codex`) to enable this runtime.",
+            cancellationToken);
+    }
+
+    /// <inheritdoc />
+    public IAsyncEnumerable<AgentRunEvent> RunAsync(
+        AgentRunRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        return AgentStreamRunner.RunWithAvailabilityCheckAsync(
+            this,
+            request,
+            "Codex CLI is not installed.",
+            (writer, token) => this.RunAppServerAsync(request, writer, token),
+            cancellationToken);
+    }
+
+    private async Task RunAppServerAsync(
+        AgentRunRequest request,
+        System.Threading.Channels.ChannelWriter<AgentRunEvent> writer,
+        CancellationToken cancellationToken)
+    {
+        bool sessionApproved = request.ExecutionMode == AgentExecutionMode.AutoHandle;
+        bool terminalEmitted = false;
+        RunUsageAccumulator usageAccumulator = new();
+        TaskCompletionSource<bool> turnFinished = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        IStdioJsonRpcClient? rpcClient = null;
+
+        try
+        {
+            IInteractiveProcessSession session = processRunner.StartInteractive(
+                "codex",
+                BuildAppServerArguments(request),
+                request.FolderPath,
+                request.EnvironmentVariables,
+                cancellationToken);
+
+            rpcClient = jsonRpcClientFactory.Create(
+                session,
+                onNotification: message =>
+                {
+                    CodexAppServerFrame frame = ParseAppServerMessage(message.RawLine);
+                    if (frame.TokenUsage is { } snapshot)
+                    {
+                        usageAccumulator.SetTurnTotal(
+                            request.ModelId,
+                            snapshot.InputTokens,
+                            snapshot.OutputTokens,
+                            snapshot.CachedInputTokens,
+                            snapshot.TotalTokens);
+                    }
+
+                    foreach (AgentRunEvent evt in frame.Events)
+                    {
+                        AgentRunEvent outgoing = evt;
+                        if (evt is RunCompletedEvent completed)
+                        {
+                            terminalEmitted = true;
+                            turnFinished.TrySetResult(true);
+                            outgoing = completed.TotalTokenCount is not null
+                                ? completed
+                                : usageAccumulator.BuildCompletedEvent(completed.Summary ?? "Completed", request.ModelId);
+                        }
+                        else if (evt is RunFailedEvent)
+                        {
+                            terminalEmitted = true;
+                            turnFinished.TrySetResult(true);
+                        }
+
+                        writer.TryWrite(outgoing);
+                    }
+                },
+                onServerRequest: async message =>
+                {
+                    CodexAppServerFrame frame = ParseAppServerMessage(message.RawLine);
+                    if (frame.PendingApproval is null || message.RawId is null)
+                    {
+                        return;
+                    }
+
+                    string decisionString = "decline";
+                    if (sessionApproved)
+                    {
+                        decisionString = "accept";
+                    }
+                    else
+                    {
+                        ApprovalRequest approvalRequest = new(
+                            Guid.CreateVersion7(),
+                            request.TaskId,
+                            frame.PendingApproval.Title,
+                            "Codex approval request",
+                            frame.PendingApproval.Preview);
+                        ApprovalDecision decision = await approvalPolicy.EvaluateAsync(
+                            request.ExecutionMode,
+                            approvalRequest,
+                            req => writer.TryWrite(new ApprovalRequiredEvent(
+                                req.ApprovalId,
+                                req.Title,
+                                "Codex 请求执行受控操作，请确认是否放行。",
+                                req.Preview)),
+                            cancellationToken).ConfigureAwait(false);
+
+                        if (decision.Action == ApprovalAction.AllowSession)
+                        {
+                            sessionApproved = true;
+                            decisionString = "acceptForSession";
+                        }
+                        else if (decision.Action == ApprovalAction.AllowOnce)
+                        {
+                            decisionString = "accept";
+                        }
+                    }
+
+                    if (rpcClient is not null)
+                    {
+                        await rpcClient.SendResponseAsync(
+                            message.RawId.Value,
+                            new { decision = decisionString },
+                            cancellationToken).ConfigureAwait(false);
+                    }
+                });
+
+            await using (rpcClient.ConfigureAwait(false))
+            {
+                rpcClient.StartReading(cancellationToken);
+                writer.TryWrite(new StepUpdatedEvent("codex-app-server", "已启动本机 Codex app-server", $"Working directory: {request.FolderPath}", true));
+
+                _ = await rpcClient.SendRequestAsync(
+                    "initialize",
+                    new { clientInfo = new { name = "Peony", version = "0.1.0" } },
+                    cancellationToken).ConfigureAwait(false);
+
+                string? selectedModel = !string.IsNullOrWhiteSpace(request.ModelId) ? request.ModelId.Trim() : null;
+                string? threadId = request.ExternalSessionId;
+                object threadStartParams = selectedModel is null
+                    ? new
+                    {
+                        cwd = request.FolderPath,
+                        approvalPolicy = request.ExecutionMode == AgentExecutionMode.AutoHandle ? "never" : "on-request",
+                        sandbox = request.ExecutionMode == AgentExecutionMode.PlanOnly ? "read-only" : "workspace-write",
+                    }
+                    : new
+                    {
+                        cwd = request.FolderPath,
+                        model = selectedModel,
+                        approvalPolicy = request.ExecutionMode == AgentExecutionMode.AutoHandle ? "never" : "on-request",
+                        sandbox = request.ExecutionMode == AgentExecutionMode.PlanOnly ? "read-only" : "workspace-write",
+                    };
+                JsonRpcMessage threadResponse = string.IsNullOrWhiteSpace(threadId)
+                    ? await rpcClient.SendRequestAsync(
+                        "thread/start",
+                        threadStartParams,
+                        cancellationToken).ConfigureAwait(false)
+                    : await rpcClient.SendRequestAsync(
+                        "thread/resume",
+                        new { threadId },
+                        cancellationToken).ConfigureAwait(false);
+
+                CodexAppServerFrame threadFrame = ParseAppServerMessage(threadResponse.RawLine);
+                if (!string.IsNullOrWhiteSpace(threadFrame.ThreadId))
+                {
+                    threadId = threadFrame.ThreadId;
+                }
+
+                if (!string.IsNullOrWhiteSpace(threadFrame.ModelId))
+                {
+                    usageAccumulator.RecordModel(threadFrame.ModelId);
+                    selectedModel ??= threadFrame.ModelId;
+                }
+
+                foreach (AgentRunEvent evt in threadFrame.Events)
+                {
+                    writer.TryWrite(evt);
+                }
+
+                if (string.IsNullOrWhiteSpace(threadId))
+                {
+                    writer.TryWrite(new RunFailedEvent("codex_thread_error", "Codex app-server did not return a valid thread id."));
+                    terminalEmitted = true;
+                    return;
+                }
+
+                string? codexEffort = MapReasoningEffort(request.ReasoningEffort);
+                Dictionary<string, object> turnStartParams = new(StringComparer.Ordinal)
+                {
+                    ["threadId"] = threadId,
+                    ["input"] = new object[] { new { type = "text", text = request.Prompt } },
+                };
+                if (selectedModel is not null)
+                {
+                    turnStartParams["model"] = selectedModel;
+                }
+
+                if (codexEffort is not null)
+                {
+                    turnStartParams["effort"] = codexEffort;
+                }
+
+                JsonRpcMessage turnStartResponse = await rpcClient.SendRequestAsync(
+                    "turn/start",
+                    turnStartParams,
+                    cancellationToken).ConfigureAwait(false);
+
+                if (turnStartResponse.Error is { ValueKind: JsonValueKind.Object } errorObj)
+                {
+                    string errMsg = errorObj.TryGetProperty("message", out JsonElement m) ? m.GetString() ?? "Codex turn/start failed." : "Codex turn/start failed.";
+                    writer.TryWrite(new RunFailedEvent("codex_turn_error", errMsg));
+                    terminalEmitted = true;
+                    return;
+                }
+
+                using CancellationTokenRegistration cancelReg = cancellationToken.Register(() => turnFinished.TrySetCanceled(cancellationToken));
+                _ = await Task.WhenAny(turnFinished.Task, rpcClient.WaitForReaderCompletionAsync()).ConfigureAwait(false);
+
+                if (!terminalEmitted)
+                {
+                    string stderr = session.GetStandardErrorSnapshot();
+                    if (!string.IsNullOrWhiteSpace(stderr))
+                    {
+                        writer.TryWrite(new RunFailedEvent("codex_app_server_error", stderr));
+                    }
+                    else
+                    {
+                        writer.TryWrite(usageAccumulator.BuildCompletedEvent("Completed", selectedModel));
+                    }
+                }
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // Cancelled by user.
+        }
+        catch (Exception ex)
+        {
+            if (!terminalEmitted)
+            {
+                writer.TryWrite(new RunFailedEvent("codex_app_server_error", ex.Message));
+            }
+        }
+        finally
+        {
+            writer.TryComplete();
+        }
+    }
+}

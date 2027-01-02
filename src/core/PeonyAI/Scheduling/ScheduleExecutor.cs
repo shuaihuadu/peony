@@ -1,65 +1,105 @@
 // Copyright (c) ShuaiHua Du. All rights reserved.
 
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+
 namespace PeonyAI;
 
 /// <summary>
 /// 执行单条定时任务计划并将结果摘要持久化到 `schedule_runs` 表。
 /// </summary>
-/// <param name="store">工作空间持久化契约。</param>
-/// <param name="agentRegistry">智能体适配器注册表。</param>
-/// <param name="environmentResolver">可选的外部运行时环境变量解析器。</param>
+/// <param name="folders">文件夹仓储。</param>
+/// <param name="agentResolver">业务智能体解析服务。</param>
+/// <param name="profileRepository">用户身份仓储。</param>
+/// <param name="tasks">任务仓储。</param>
+/// <param name="schedules">定时计划仓储。</param>
+/// <param name="coordinator">任务执行与事件持久化协调器。</param>
+/// <param name="logger">记录无法启动的定时任务。</param>
+/// <param name="notificationDispatcher">可选的外部消息通道通知分发器。</param>
 public sealed class ScheduleExecutor(
-    IWorkspaceStore store,
-    AgentRegistry agentRegistry,
-    ExternalAgentEnvironmentResolver? environmentResolver = null)
+    IFolderRepository folders,
+    AgentResolver agentResolver,
+    IProfileRepository profileRepository,
+    ITaskRepository tasks,
+    IScheduleRepository schedules,
+    TaskExecutionCoordinator coordinator,
+    ILogger<ScheduleExecutor> logger,
+    OutboundNotificationDispatcher? notificationDispatcher = null)
 {
+    private readonly ConcurrentDictionary<Guid, ScheduleRunRecord> _activeRuns = new();
+
+    /// <summary>
+    /// 创建不输出运行日志的定时任务执行器。
+    /// </summary>
+    /// <param name="folders">文件夹仓储。</param>
+    /// <param name="agentResolver">业务智能体解析服务。</param>
+    /// <param name="profileRepository">用户身份仓储。</param>
+    /// <param name="tasks">任务仓储。</param>
+    /// <param name="schedules">定时计划仓储。</param>
+    /// <param name="coordinator">任务执行与事件持久化协调器。</param>
+    /// <param name="notificationDispatcher">可选的外部消息通道通知分发器。</param>
+    public ScheduleExecutor(IFolderRepository folders, AgentResolver agentResolver, IProfileRepository profileRepository,
+        ITaskRepository tasks, IScheduleRepository schedules, TaskExecutionCoordinator coordinator,
+        OutboundNotificationDispatcher? notificationDispatcher = null)
+        : this(folders, agentResolver, profileRepository, tasks, schedules, coordinator, NullLogger<ScheduleExecutor>.Instance, notificationDispatcher)
+    {
+    }
+
+    /// <summary>
+    /// 列出当前宿主实际执行中的定时任务。
+    /// </summary>
+    /// <returns>按开始时间倒序排序的执行记录。</returns>
+    public IReadOnlyList<ScheduleRunRecord> ListActiveRuns() =>
+        [.. this._activeRuns.Values.OrderByDescending(static run => run.ExecutedAt)];
+
     /// <summary>
     /// 立即执行指定定时任务计划。
     /// </summary>
     /// <param name="schedule">定时任务定义。</param>
     /// <param name="cancellationToken">取消令牌。</param>
-    /// <returns>落库的执行历史记录。</returns>
+    /// <returns>已保存的执行记录，包括未能启动的计划。</returns>
+    /// <remarks>
+    /// 目标目录或智能体不可用时，不创建任务，只保存失败记录。
+    /// 任务启动后，即使执行已取消，也会保存最终结果，供执行历史查询。
+    /// </remarks>
     public async Task<ScheduleRunRecord> ExecuteAsync(
         ScheduleDefinition schedule,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(schedule);
 
-        FolderInfo? folder = await store.GetFolderAsync(schedule.FolderId, cancellationToken).ConfigureAwait(false);
+        FolderInfo? folder = await folders.GetFolderAsync(schedule.FolderId, cancellationToken).ConfigureAwait(false);
         if (folder is null || !Directory.Exists(folder.Path))
         {
-            return await store.RecordScheduleRunAsync(
-                schedule.Id,
-                "failed",
+            return await this.RecordStartFailureAsync(
+                schedule,
+                "folder_unavailable",
                 "Target folder does not exist.",
                 cancellationToken).ConfigureAwait(false);
         }
 
-        IReadOnlyList<UserDefinedAgent> userDefinedAgents = await store.ListUserDefinedAgentsAsync(cancellationToken).ConfigureAwait(false);
-        UserDefinedAgent? userDefinedAgent = userDefinedAgents.FirstOrDefault(a =>
-            string.Equals(a.Id, schedule.AgentId, StringComparison.OrdinalIgnoreCase));
-        IAgentAdapter? adapter = agentRegistry.FindById(userDefinedAgent is not null ? "peony" : schedule.AgentId)
-            ?? agentRegistry.FindById("peony");
+        (IAgentAdapter? adapter, string? defaultProviderId, string? defaultModelId) = await agentResolver.ResolveAsync(schedule.AgentId, cancellationToken).ConfigureAwait(false);
         if (adapter is null)
         {
-            return await store.RecordScheduleRunAsync(
-                schedule.Id,
-                "failed",
+            return await this.RecordStartFailureAsync(
+                schedule,
+                "agent_unavailable",
                 $"Agent '{schedule.AgentId}' is not available.",
                 cancellationToken).ConfigureAwait(false);
         }
 
-        IReadOnlyList<UserProfile> profiles = await store.ListProfilesAsync(cancellationToken).ConfigureAwait(false);
+        IReadOnlyList<UserProfile> profiles = await profileRepository.ListProfilesAsync(cancellationToken).ConfigureAwait(false);
         UserProfile? activeProfile = profiles.FirstOrDefault(static p => p.IsActive) ?? profiles.FirstOrDefault();
         string? profileContext = activeProfile is null
             ? null
             : $"{activeProfile.Name} ({activeProfile.Role}, tone={activeProfile.Tone}): {activeProfile.Bio}";
 
-        TaskRecord task = await store.CreateTaskAsync(
+        TaskRecord task = await tasks.CreateTaskAsync(
             folder.Id,
-            $"[定时] {schedule.Name}",
+            $"[定时] {schedule.Name}".Trim(),
             schedule.AgentId,
             AgentExecutionMode.AutoHandle,
+            "running",
             cancellationToken).ConfigureAwait(false);
 
         AgentRunRequest request = new(
@@ -67,56 +107,49 @@ public sealed class ScheduleExecutor(
             folder.Path,
             schedule.Prompt,
             AgentExecutionMode.AutoHandle,
-            userDefinedAgent?.ModelProviderId,
-            userDefinedAgent?.ModelId,
-            userDefinedAgent,
+            defaultProviderId,
+            defaultModelId,
             profileContext);
 
-        StringBuilder output = new();
-        string status = "success";
-        string? errorMessage = null;
-
+        ScheduleRunRecord run = new(NewRunId(), schedule.Id, "running", string.Empty, DateTimeOffset.UtcNow, task.Id);
+        this._activeRuns[task.Id] = run;
         try
         {
-            AgentRunRequest effectiveRequest = request;
-            if (environmentResolver is not null)
+            StringBuilder output = new();
+            (string taskStatus, string? errorMessage) = await coordinator.RunAsync(
+                request, adapter, schedule.AgentId, delta => output.Append(delta), cancellationToken).ConfigureAwait(false);
+            string status = taskStatus == "completed" ? "success" : taskStatus;
+            string summary = status == "success" ? BuildSummary(output.ToString()) : errorMessage ?? "Execution failed.";
+            ScheduleRunRecord completed = run with { Status = status, Summary = summary, ExecutedAt = DateTimeOffset.UtcNow };
+            ScheduleRunRecord saved = await schedules.RecordScheduleRunAsync(completed, summary, completed.ExecutedAt, CancellationToken.None).ConfigureAwait(false);
+            if (notificationDispatcher is not null)
             {
-                IReadOnlyDictionary<string, string>? envVars = await environmentResolver
-                    .ResolveAsync(adapter.Descriptor.Id, request, cancellationToken)
-                    .ConfigureAwait(false);
-                if (envVars is not null)
-                {
-                    effectiveRequest = request with { EnvironmentVariables = envVars };
-                }
+                await notificationDispatcher.DispatchScheduleResultAsync(schedule, saved, CancellationToken.None).ConfigureAwait(false);
             }
 
-            await foreach (AgentRunEvent evt in adapter.RunAsync(effectiveRequest, cancellationToken).ConfigureAwait(false))
-            {
-                if (evt is TextDeltaEvent delta)
-                {
-                    output.Append(delta.Delta);
-                }
-                else if (evt is RunFailedEvent failed)
-                {
-                    status = "failed";
-                    errorMessage = failed.Message;
-                }
-            }
+            return saved;
         }
-        catch (Exception ex)
+        finally
         {
-            status = "failed";
-            errorMessage = ex.Message;
+            this._activeRuns.TryRemove(task.Id, out _);
+        }
+    }
+
+    private async Task<ScheduleRunRecord> RecordStartFailureAsync(
+        ScheduleDefinition schedule, string reason, string summary, CancellationToken cancellationToken = default)
+    {
+        ScheduleRunRecord run = new(NewRunId(), schedule.Id, "failed", summary, DateTimeOffset.UtcNow);
+        ScheduleRunRecord saved = await schedules.RecordScheduleRunAsync(run, summary, run.ExecutedAt, cancellationToken).ConfigureAwait(false);
+        logger.LogWarning("Schedule {ScheduleId} could not start: {Reason}.", schedule.Id, reason);
+        if (notificationDispatcher is not null)
+        {
+            await notificationDispatcher.DispatchScheduleResultAsync(schedule, saved, CancellationToken.None).ConfigureAwait(false);
         }
 
-        await store.UpdateTaskStateAsync(task.Id, status == "success" ? "completed" : "failed", null, CancellationToken.None).ConfigureAwait(false);
-
-        string summary = status == "success"
-            ? BuildSummary(output.ToString())
-            : errorMessage ?? "Execution failed.";
-
-        return await store.RecordScheduleRunAsync(schedule.Id, status, summary, CancellationToken.None).ConfigureAwait(false);
+        return saved;
     }
+
+    private static string NewRunId() => $"run-{Guid.CreateVersion7():N}";
 
     private static string BuildSummary(string text)
     {

@@ -1,16 +1,23 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { LoaderCircle } from "lucide-react";
 import { AgentIcon } from "../components/agent-icon";
-import { resources } from "../shared/i18n/resources";
+import { connectionTestFailureDetail, resources } from "../shared/i18n/resources";
+import { viewCopy } from "../shared/i18n/view-copy";
 import {
     hostClient,
     type ModelAuthenticationMethod,
     type ModelProviderConfig,
-    type ModelProviderType,
+    type ModelProviderPreset,
+    type ModelApiFormat,
+    type ModelEndpointType,
     type UserDefinedAgent,
     type UserProfile,
 } from "../shared/network/host-client";
 import { useAppStore, type SettingsSection } from "../stores/app-store";
+import type { LocalService } from "../shared/network/use-local-service";
+import { OtherSettingsSection } from "./other-settings-section";
+import { UsageStatsCard } from "./usage-stats-card";
 
 const PALETTE = [
     "#5a45c6",
@@ -23,20 +30,55 @@ const PALETTE = [
 const INSTALLABLE_AGENT_IDS = new Set([
     "codex",
     "claude-code",
-    "github-copilot",
     "pi-agent",
     "antigravity",
 ]);
-const PROVIDER_TYPES: ModelProviderType[] = [
-    "OpenAIChatCompletion",
-    "ClaudeMessages",
-    "OpenAICompatible",
-    "AzureOpenAI",
+const API_FORMATS: ModelApiFormat[] = [
+    "OpenAIChatCompletions",
+    "OpenAIResponses",
+    "AnthropicMessages",
+    "GeminiGenerateContent",
 ];
+const API_FORMAT_LABELS: Record<ModelApiFormat, string> = {
+    OpenAIChatCompletions: "OpenAI Chat Completions",
+    OpenAIResponses: "OpenAI Responses",
+    AnthropicMessages: "Anthropic Messages",
+    GeminiGenerateContent: "Gemini Generate Content",
+};
+const ENDPOINT_TYPES: ModelEndpointType[] = [
+    "Custom",
+    "OpenAI",
+    "Anthropic",
+    "Google",
+    "Azure",
+    "Aws",
+    "DeepSeek",
+];
+const ENDPOINT_FORMATS: Record<ModelEndpointType, ModelApiFormat[]> = {
+    Custom: API_FORMATS,
+    OpenAI: ["OpenAIChatCompletions", "OpenAIResponses"],
+    Anthropic: ["AnthropicMessages"],
+    Google: ["GeminiGenerateContent"],
+    Azure: ["OpenAIChatCompletions", "OpenAIResponses", "AnthropicMessages"],
+    Aws: ["OpenAIChatCompletions", "AnthropicMessages"],
+    DeepSeek: ["OpenAIChatCompletions", "AnthropicMessages"],
+};
+const isAzureEndpoint = (endpoint: ModelEndpointType): boolean =>
+    endpoint === "Azure";
+const formatEndpointLabel = (
+    endpoint: ModelEndpointType,
+    customLabel: string,
+): string => {
+    if (endpoint === "Custom") return customLabel;
+    if (endpoint === "Aws") return "AWS";
+    return endpoint;
+};
 const AUTHENTICATION_METHODS: ModelAuthenticationMethod[] = [
     "ApiKey",
     "AzureCli",
     "ClientSecret",
+    "None",
+    "DefaultAzureCredential",
 ];
 
 const initialsOf = (name: string): string => {
@@ -47,11 +89,12 @@ const initialsOf = (name: string): string => {
         : trimmed.slice(0, 1);
 };
 
-export function SettingsView() {
+export function SettingsView({ service }: { service: LocalService }) {
     const queryClient = useQueryClient();
     const { locale, settingsSection, setSettingsSection, showToast } =
         useAppStore();
     const t = resources[locale];
+    const copy = viewCopy[locale];
 
     const profilesQuery = useQuery({
         queryKey: ["profiles"],
@@ -78,6 +121,12 @@ export function SettingsView() {
     const providersQuery = useQuery({
         queryKey: ["model-providers"],
         queryFn: hostClient.listModelProviders,
+    });
+    const catalogQuery = useQuery({
+        queryKey: ["model-provider-catalog"],
+        queryFn: hostClient.getModelProviderCatalog,
+        enabled: settingsSection === "models",
+        staleTime: 10 * 60 * 1000,
     });
 
     const profiles = profilesQuery.data ?? [];
@@ -109,9 +158,10 @@ export function SettingsView() {
         null,
     );
     const [providerName, setProviderName] = useState("");
-    const [providerType, setProviderType] = useState<ModelProviderType>(
-        "OpenAIChatCompletion",
-    );
+    const [providerApiFormat, setProviderApiFormat] =
+        useState<ModelApiFormat>("OpenAIResponses");
+    const [providerEndpointType, setProviderEndpointType] =
+        useState<ModelEndpointType>("OpenAI");
     const [providerBaseUrl, setProviderBaseUrl] = useState("");
     const [providerModel, setProviderModel] = useState("");
     const [providerSecret, setProviderSecret] = useState("");
@@ -125,7 +175,8 @@ export function SettingsView() {
         setProviderSecretPending(false);
         setEditingProvider(null);
         setProviderName("");
-        setProviderType("OpenAIChatCompletion");
+        setProviderApiFormat("OpenAIResponses");
+        setProviderEndpointType("OpenAI");
         setProviderBaseUrl("");
         setProviderModel("");
         setProviderSecret("");
@@ -136,14 +187,44 @@ export function SettingsView() {
         setCreatingProvider(false);
     };
 
+    const applyPreset = (preset: ModelProviderPreset) => {
+        const format =
+            typeof preset.apiFormat === "number"
+                ? API_FORMATS[preset.apiFormat]
+                : preset.apiFormat;
+        const endpoint =
+            typeof preset.endpointType === "number"
+                ? ENDPOINT_TYPES[preset.endpointType]
+                : preset.endpointType;
+        const auth =
+            typeof preset.authenticationMethod === "number"
+                ? AUTHENTICATION_METHODS[preset.authenticationMethod]
+                : preset.authenticationMethod;
+        setProviderName(preset.name);
+        setProviderEndpointType(endpoint);
+        setProviderApiFormat(format);
+        setProviderAuthenticationMethod(auth);
+        setProviderBaseUrl(preset.baseUrl ?? "");
+        setProviderModel(preset.defaultModel);
+        setProviderSecret("");
+        setProviderTenantId("");
+        setProviderSubscriptionId("");
+        setProviderClientId("");
+    };
+
     const editProvider = (provider: ModelProviderConfig) => {
         setProviderSecretPending(false);
         setEditingProvider(provider);
         setProviderName(provider.name);
-        setProviderType(
-            typeof provider.type === "number"
-                ? PROVIDER_TYPES[provider.type]
-                : provider.type,
+        setProviderApiFormat(
+            typeof provider.apiFormat === "number"
+                ? API_FORMATS[provider.apiFormat]
+                : provider.apiFormat,
+        );
+        setProviderEndpointType(
+            typeof provider.endpointType === "number"
+                ? ENDPOINT_TYPES[provider.endpointType]
+                : provider.endpointType,
         );
         setProviderBaseUrl(provider.baseUrl ?? "");
         setProviderModel(provider.defaultModel);
@@ -153,9 +234,15 @@ export function SettingsView() {
                 ? AUTHENTICATION_METHODS[provider.authenticationMethod]
                 : provider.authenticationMethod,
         );
-        setProviderTenantId(provider.tenantId ?? "");
-        setProviderSubscriptionId(provider.subscriptionId ?? "");
-        setProviderClientId(provider.clientId ?? "");
+        setProviderTenantId(
+            provider.options?.tenantId ?? provider.tenantId ?? "",
+        );
+        setProviderSubscriptionId(
+            provider.options?.subscriptionId ?? provider.subscriptionId ?? "",
+        );
+        setProviderClientId(
+            provider.options?.clientId ?? provider.clientId ?? "",
+        );
         setCreatingProvider(true);
     };
 
@@ -163,7 +250,8 @@ export function SettingsView() {
         { id: "profile", label: t.settings.navProfile },
         { id: "agents", label: t.settings.navAgents },
         { id: "models", label: t.settings.navModels },
-        { id: "safety", label: t.settings.navSafety },
+        { id: "usage", label: t.settings.navUsage },
+        { id: "connection", label: t.settings.navOther },
     ];
 
     const handleSaveProfile = async () => {
@@ -172,7 +260,7 @@ export function SettingsView() {
             await hostClient.saveProfile({ ...profileDraft, isActive: true });
             setProfileOverride(null);
             await queryClient.invalidateQueries({ queryKey: ["profiles"] });
-            showToast("已保存个人设置");
+            showToast(copy.settings.profileSaved);
         } catch (err) {
             showToast(err instanceof Error ? err.message : String(err));
         }
@@ -187,7 +275,7 @@ export function SettingsView() {
                 picked =
                     window
                         .prompt(
-                            "请输入默认工作区本地绝对路径：",
+                            copy.settings.workspacePrompt,
                             workspaceQuery.data?.defaultFolderPath ?? "",
                         )
                         ?.trim() || null;
@@ -198,19 +286,7 @@ export function SettingsView() {
                 queryKey: ["workspace-settings"],
             });
             await queryClient.invalidateQueries({ queryKey: ["folders"] });
-            showToast(`已设置默认工作区：${picked}`);
-        } catch (err) {
-            showToast(err instanceof Error ? err.message : String(err));
-        }
-    };
-
-    const handleClearDefaultWorkspace = async () => {
-        try {
-            await hostClient.setDefaultWorkspace(null);
-            await queryClient.invalidateQueries({
-                queryKey: ["workspace-settings"],
-            });
-            showToast("已清除默认工作区");
+            showToast(copy.settings.workspaceSet(picked));
         } catch (err) {
             showToast(err instanceof Error ? err.message : String(err));
         }
@@ -219,7 +295,7 @@ export function SettingsView() {
     const handleInstallAgent = async (agentId: string, displayName: string) => {
         if (installingAgentId) return;
         setInstallingAgentId(agentId);
-        showToast(`正在安装 / 更新 ${displayName}，请稍候…`);
+        showToast(copy.settings.installingAgent(displayName));
         try {
             const result = await hostClient.installAgent(agentId);
             await queryClient.invalidateQueries({ queryKey: ["agents"] });
@@ -235,6 +311,45 @@ export function SettingsView() {
             showToast(err instanceof Error ? err.message : String(err));
         } finally {
             setInstallingAgentId(null);
+        }
+    };
+
+    const handleChooseAgentExecutable = async (
+        agentId: string,
+        displayName: string,
+        currentPath?: string | null,
+    ) => {
+        const picked = await window.peonyai?.selectPath({
+            mode: "file",
+            defaultPath: currentPath ?? undefined,
+            title: `${displayName} — ${copy.settings.selectCliPath}`,
+        });
+        if (!picked) return;
+        try {
+            await hostClient.setAgentExecutablePath(agentId, picked);
+            await queryClient.invalidateQueries({ queryKey: ["agents"] });
+            await queryClient.invalidateQueries({
+                queryKey: ["agent-models", agentId],
+            });
+            showToast(copy.settings.cliPathSaved(displayName));
+        } catch (err) {
+            showToast(err instanceof Error ? err.message : String(err));
+        }
+    };
+
+    const handleResetAgentExecutable = async (
+        agentId: string,
+        displayName: string,
+    ) => {
+        try {
+            await hostClient.setAgentExecutablePath(agentId, null);
+            await queryClient.invalidateQueries({ queryKey: ["agents"] });
+            await queryClient.invalidateQueries({
+                queryKey: ["agent-models", agentId],
+            });
+            showToast(copy.settings.cliPathReset(displayName));
+        } catch (err) {
+            showToast(err instanceof Error ? err.message : String(err));
         }
     };
 
@@ -255,8 +370,8 @@ export function SettingsView() {
             });
             showToast(
                 updated.isAvailable
-                    ? `已保存 ${envName} 路径（${updated.version ?? "可用"}）`
-                    : `已保存 ${envName} 路径，但当前未探测到可执行程序，请检查路径`,
+                    ? copy.settings.envSaved(envName, updated.version)
+                    : copy.settings.envUnavailableAfterSave(envName),
             );
         } catch (err) {
             showToast(err instanceof Error ? err.message : String(err));
@@ -277,8 +392,8 @@ export function SettingsView() {
                     defaultPath: currentPath ?? undefined,
                     title:
                         mode === "file"
-                            ? `选择 ${envName} 可执行文件`
-                            : `选择 ${envName} 所在目录`,
+                            ? copy.settings.chooseEnvFile(envName)
+                            : copy.settings.chooseEnvDirectory(envName),
                 });
             } else if (
                 mode === "directory" &&
@@ -290,7 +405,7 @@ export function SettingsView() {
             } else {
                 picked =
                     window
-                        .prompt(`请输入 ${envName} 路径：`, currentPath ?? "")
+                        .prompt(copy.settings.envPathPrompt(envName), currentPath ?? "")
                         ?.trim() || null;
             }
             if (!picked) return;
@@ -304,7 +419,7 @@ export function SettingsView() {
     const handleInstallEnv = async (envId: string, envName: string) => {
         if (installingEnvId) return;
         setInstallingEnvId(envId);
-        showToast(`正在安装 ${envName}，可能需要 1-3 分钟，请稍候…`);
+        showToast(copy.settings.installingEnv(envName));
         try {
             const result = await hostClient.installEnvironment(envId);
             await queryClient.invalidateQueries({
@@ -321,14 +436,14 @@ export function SettingsView() {
 
     const handleSaveUserDefinedAgent = async () => {
         if (!editingAgent || !editingAgent.name.trim()) {
-            showToast("请填写智能体名称");
+            showToast(copy.settings.agentNameRequired);
             return;
         }
         try {
             await hostClient.saveUserDefinedAgent(editingAgent);
             setEditingAgent(null);
             await queryClient.invalidateQueries({ queryKey: ["agents"] });
-            showToast("已保存自定义智能体");
+            showToast(t.settings.agentSaved);
         } catch (err) {
             showToast(err instanceof Error ? err.message : String(err));
         }
@@ -340,39 +455,48 @@ export function SettingsView() {
             showToast(t.models.required);
             return;
         }
-        const originalType =
-            typeof editingProvider?.type === "number"
-                ? PROVIDER_TYPES[editingProvider.type]
-                : editingProvider?.type;
         const originalAuthenticationMethod =
             typeof editingProvider?.authenticationMethod === "number"
                 ? AUTHENTICATION_METHODS[editingProvider.authenticationMethod]
                 : editingProvider?.authenticationMethod;
+        const azureEndpoint = isAzureEndpoint(providerEndpointType);
         const tenantId =
-            providerType === "AzureOpenAI" &&
-            providerAuthenticationMethod !== "ApiKey"
+            azureEndpoint &&
+            (providerAuthenticationMethod === "AzureCli" ||
+                providerAuthenticationMethod === "ClientSecret")
                 ? providerTenantId.trim() || null
                 : null;
         const clientId =
-            providerType === "AzureOpenAI" &&
+            azureEndpoint &&
             providerAuthenticationMethod === "ClientSecret"
                 ? providerClientId.trim() || null
                 : null;
         const subscriptionId =
-            providerType === "AzureOpenAI" &&
+            azureEndpoint &&
             providerAuthenticationMethod === "AzureCli"
                 ? providerSubscriptionId.trim() || null
                 : null;
+        const options: Record<string, string> = {};
+        if (tenantId) options.tenantId = tenantId;
+        if (clientId) options.clientId = clientId;
+        if (subscriptionId) options.subscriptionId = subscriptionId;
+        const originalTenantId =
+            editingProvider?.options?.tenantId ?? editingProvider?.tenantId ?? null;
+        const originalClientId =
+            editingProvider?.options?.clientId ?? editingProvider?.clientId ?? null;
+        const originalSubscriptionId =
+            editingProvider?.options?.subscriptionId ??
+            editingProvider?.subscriptionId ??
+            null;
         const credentialsChanged =
             editingProvider !== null &&
-            (originalType !== providerType ||
-                originalAuthenticationMethod !== providerAuthenticationMethod ||
-                editingProvider.tenantId !== tenantId ||
-                editingProvider.clientId !== clientId ||
-                (editingProvider.subscriptionId ?? null) !== subscriptionId);
+            (originalAuthenticationMethod !== providerAuthenticationMethod ||
+                originalTenantId !== tenantId ||
+                originalClientId !== clientId ||
+                originalSubscriptionId !== subscriptionId);
         const requiresSecret =
-            providerType !== "OpenAICompatible" &&
-            providerAuthenticationMethod !== "AzureCli";
+            providerAuthenticationMethod === "ApiKey" ||
+            providerAuthenticationMethod === "ClientSecret";
         if (
             requiresSecret &&
             !providerSecret.trim() &&
@@ -396,11 +520,10 @@ export function SettingsView() {
             const saved = await hostClient.saveModelProvider({
                 id: editingProvider?.id ?? "",
                 name: providerName.trim(),
-                type: providerType,
+                apiFormat: providerApiFormat,
+                endpointType: providerEndpointType,
                 authenticationMethod: providerAuthenticationMethod,
-                tenantId,
-                subscriptionId,
-                clientId,
+                options: Object.keys(options).length > 0 ? options : null,
                 baseUrl: providerBaseUrl.trim() || null,
                 defaultModel: providerModel.trim(),
                 enabled: editingProvider?.enabled ?? true,
@@ -412,11 +535,10 @@ export function SettingsView() {
                         !editingProvider ||
                         credentialsChanged),
             );
-            if (credentialsChanged) {
+            if (credentialsChanged || !requiresSecret) {
                 await window.peonyai?.deleteSecret(`model:${saved.id}`);
             }
-            if (providerAuthenticationMethod === "AzureCli") {
-                await window.peonyai?.deleteSecret(`model:${saved.id}`);
+            if (!requiresSecret) {
                 await hostClient.setModelSecret(saved.id, null);
             } else if (providerSecret.trim()) {
                 if (
@@ -445,7 +567,12 @@ export function SettingsView() {
     };
 
     const adapters = agentsQuery.data?.adapters ?? [];
-    const userDefinedAgents = agentsQuery.data?.userDefinedAgents ?? [];
+    const peonyDefinition = agentsQuery.data?.userDefinedAgents.find(
+        (agent) => agent.id === "peony-agent",
+    );
+    const userDefinedAgents = (
+        agentsQuery.data?.userDefinedAgents ?? []
+    ).filter((agent) => agent.id !== "peony-agent");
     const providers = providersQuery.data ?? [];
 
     const renderAdapterCard = (item: (typeof adapters)[number]) => {
@@ -475,8 +602,8 @@ export function SettingsView() {
                             <span>
                                 {item.availability.version ??
                                     (item.descriptor.id === "peony"
-                                        ? "默认内置"
-                                        : "外部接入")}
+                                        ? copy.settings.builtIn
+                                        : copy.settings.external)}
                             </span>
                         </div>
                     </div>
@@ -493,49 +620,111 @@ export function SettingsView() {
                         ? item.descriptor.description
                         : item.availability.message}
                 </p>
-                {canInstall && (
+                {idLower === "peony" && peonyDefinition && (
                     <div className="agent-card-footer">
-                        <span className="path-meta">
-                            {isUpToDate
-                                ? `已是最新版本 (v${updateInfo?.latestVersion})`
-                                : hasUpdate
-                                  ? `发现新版本 v${updateInfo?.latestVersion}`
-                                  : updateInfo?.latestVersion
-                                    ? `官方最新 v${updateInfo.latestVersion}`
-                                    : agentUpdatesQuery.isFetching
-                                      ? "正在检查最新版本…"
-                                      : isAntigravity
-                                        ? "通过官方安装脚本安装 / 更新 agy CLI"
-                                        : "通过 npm 安装官方最新 CLI"}
-                        </span>
-                        {isUpToDate ? (
-                            <span className="badge badge-added">已是最新</span>
-                        ) : (
-                            <button
-                                className={
-                                    !item.availability.isAvailable || hasUpdate
-                                        ? "btn-primary"
-                                        : "btn-secondary"
-                                }
-                                type="button"
-                                disabled={Boolean(installingAgentId)}
-                                onClick={() =>
-                                    void handleInstallAgent(
-                                        item.descriptor.id,
-                                        item.descriptor.displayName,
-                                    )
+                        <span />
+                        <button
+                            className="btn-secondary"
+                            type="button"
+                            onClick={() =>
+                                setEditingAgent({ ...peonyDefinition })
+                            }
+                        >
+                            {t.common.edit}
+                        </button>
+                    </div>
+                )}
+                {canInstall && (
+                    <>
+                        <div className="agent-card-path">
+                            <span
+                                className="agent-card-path-text"
+                                title={
+                                    item.customExecutablePath ??
+                                    item.resolvedExecutablePath ??
+                                    copy.settings.undetected
                                 }
                             >
-                                {isInstalling
-                                    ? "安装中…"
-                                    : !item.availability.isAvailable
-                                      ? "安装最新"
-                                      : hasUpdate
-                                        ? `更新至 v${updateInfo?.latestVersion}`
-                                        : "更新至最新"}
-                            </button>
-                        )}
-                    </div>
+                                {`${copy.settings.cliPathLabel}：${
+                                    item.customExecutablePath ??
+                                    item.resolvedExecutablePath ??
+                                    copy.settings.undetected
+                                }`}
+                            </span>
+                            <div className="agent-card-path-actions">
+                                {item.customExecutablePath && (
+                                    <button
+                                        className="agent-card-path-btn"
+                                        type="button"
+                                        onClick={() =>
+                                            void handleResetAgentExecutable(
+                                                item.descriptor.id,
+                                                item.descriptor.displayName,
+                                            )
+                                        }
+                                    >
+                                        {copy.settings.resetCliPath}
+                                    </button>
+                                )}
+                                <button
+                                    className="agent-card-path-btn"
+                                    type="button"
+                                    onClick={() =>
+                                        void handleChooseAgentExecutable(
+                                            item.descriptor.id,
+                                            item.descriptor.displayName,
+                                            item.customExecutablePath ??
+                                                item.resolvedExecutablePath,
+                                        )
+                                    }
+                                >
+                                    {copy.settings.selectCliPath}
+                                </button>
+                            </div>
+                        </div>
+                        <div className="agent-card-footer">
+                            <span className="path-meta">
+                                {isUpToDate
+                                    ? copy.settings.latestInstalled(updateInfo?.latestVersion)
+                                    : hasUpdate
+                                      ? copy.settings.updateAvailable(updateInfo?.latestVersion)
+                                      : updateInfo?.latestVersion
+                                        ? copy.settings.latestAvailable(updateInfo.latestVersion)
+                                        : agentUpdatesQuery.isFetching
+                                          ? copy.settings.checkingUpdate
+                                          : isAntigravity
+                                            ? copy.settings.agyInstall
+                                            : copy.settings.npmInstall}
+                            </span>
+                            {isUpToDate ? (
+                                <span className="badge badge-added">{copy.settings.upToDate}</span>
+                            ) : (
+                                <button
+                                    className={
+                                        !item.availability.isAvailable || hasUpdate
+                                            ? "btn-primary"
+                                            : "btn-secondary"
+                                    }
+                                    type="button"
+                                    disabled={Boolean(installingAgentId)}
+                                    onClick={() =>
+                                        void handleInstallAgent(
+                                            item.descriptor.id,
+                                            item.descriptor.displayName,
+                                        )
+                                    }
+                                >
+                                    {isInstalling
+                                        ? copy.settings.installing
+                                        : !item.availability.isAvailable
+                                          ? copy.settings.installLatest
+                                          : hasUpdate
+                                            ? copy.settings.updateTo(updateInfo?.latestVersion)
+                                            : copy.settings.updateLatest}
+                                </button>
+                            )}
+                        </div>
+                    </>
                 )}
             </article>
         );
@@ -566,13 +755,28 @@ export function SettingsView() {
 
             <div className="page-scroll">
                 <div className="page-container">
+                    {settingsSection === "usage" && (
+                        <UsageStatsCard
+                            locale={locale}
+                            adapters={adapters}
+                            showToast={showToast}
+                        />
+                    )}
+                    {settingsSection === "connection" && (
+                        <OtherSettingsSection
+                            locale={locale}
+                            service={service}
+                            adapters={adapters}
+                            showToast={showToast}
+                        />
+                    )}
                     {settingsSection === "profile" && profileDraft && (
                         <>
                             <div className="page-section-head">
                                 <div>
                                     <h2>{t.settings.navProfile}</h2>
                                     <p>
-                                        无需登录账号，用户信息保存在本地，让智能体了解你的角色与表达偏好
+                                        {copy.settings.profileDescription}
                                     </p>
                                 </div>
                             </div>
@@ -599,7 +803,7 @@ export function SettingsView() {
                                 </div>
                                 <div className="form-grid">
                                     <div className="form-field">
-                                        <label>怎么称呼你</label>
+                                        <label>{copy.settings.displayName}</label>
                                         <input
                                             className="form-input"
                                             value={profileDraft.name}
@@ -612,7 +816,7 @@ export function SettingsView() {
                                         />
                                     </div>
                                     <div className="form-field">
-                                        <label>身份 / 岗位</label>
+                                        <label>{copy.settings.role}</label>
                                         <input
                                             className="form-input"
                                             value={profileDraft.role}
@@ -626,7 +830,7 @@ export function SettingsView() {
                                     </div>
                                 </div>
                                 <div className="form-field">
-                                    <label>偏好的沟通风格</label>
+                                    <label>{copy.settings.tone}</label>
                                     <select
                                         className="form-select"
                                         value={profileDraft.tone}
@@ -638,18 +842,18 @@ export function SettingsView() {
                                         }
                                     >
                                         <option value="concise">
-                                            简洁直接（先给结论，再给要点）
+                                            {copy.settings.concise}
                                         </option>
                                         <option value="detailed">
-                                            详尽细致（保留完整推理和背景）
+                                            {copy.settings.detailed}
                                         </option>
                                         <option value="formal">
-                                            商务正式（适合汇报和对外发送）
+                                            {copy.settings.professional}
                                         </option>
                                     </select>
                                 </div>
                                 <div className="form-field">
-                                    <label>希望智能体了解的背景</label>
+                                    <label>{copy.settings.background}</label>
                                     <textarea
                                         className="form-textarea"
                                         value={profileDraft.bio}
@@ -663,7 +867,7 @@ export function SettingsView() {
                                 </div>
                                 <div className="profile-actions">
                                     <span className="profile-hint">
-                                        仅保存在本机，随时可修改
+                                        {copy.settings.storedLocally}
                                     </span>
                                     <button
                                         className="btn-primary"
@@ -677,7 +881,7 @@ export function SettingsView() {
 
                             <div className="studio-group">
                                 <h3 className="studio-group-title">
-                                    默认工作区
+                                    {copy.settings.workspace}
                                 </h3>
                                 <p
                                     style={{
@@ -686,12 +890,66 @@ export function SettingsView() {
                                         color: "var(--text-secondary)",
                                     }}
                                 >
-                                    设置默认工作区目录后，新建任务会自动绑定该目录，无需每次对话重新添加目录。
-                                    <div className="studio-group">
+                                    {copy.settings.workspaceDescription}
+                                </p>
+                                <div className="path-row">
+                                    <div className="path-row-left">
+                                        <span
+                                            className={
+                                                workspaceQuery.data
+                                                    ?.defaultFolderPath
+                                                    ? "path-code"
+                                                    : undefined
+                                            }
+                                        >
+                                            {workspaceQuery.data
+                                                ?.defaultFolderPath ??
+                                                t.settings
+                                                    .defaultWorkspaceUnset}
+                                        </span>
+                                        <span className="path-meta">
+                                            {workspaceQuery.data
+                                                ?.defaultFolderName
+                                                ? copy.settings.currentDirectory(workspaceQuery.data.defaultFolderName)
+                                                : copy.settings.noDirectory}
+                                        </span>
+                                    </div>
+                                    <div className="row-actions">
+                                        <button
+                                            className="btn-primary"
+                                            type="button"
+                                            onClick={() =>
+                                                void handleSelectDefaultWorkspace()
+                                            }
+                                        >
+                                            {workspaceQuery.data
+                                                ?.defaultFolderPath
+                                                ? copy.settings.changeDirectory
+                                                : copy.common.chooseDirectory}
+                                        </button>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <details className="studio-group">
+                                <summary
+                                    className="studio-group-title"
+                                    style={{ cursor: "pointer" }}
+                                >
+                                    {copy.settings.environments}
+                                </summary>
+                                <div style={{ paddingTop: 12 }}>
+                                    <div style={{ display: "grid", gap: 12 }}>
                                         <div className="section-bar">
-                                            <h3 className="studio-group-title">
-                                                运行环境检测与配置
-                                            </h3>
+                                            <p
+                                                style={{
+                                                    margin: 0,
+                                                    fontSize: 13,
+                                                    color: "var(--text-secondary)",
+                                                }}
+                                            >
+                                                {copy.settings.environmentsDescription}
+                                            </p>
                                             <button
                                                 className="btn-secondary"
                                                 type="button"
@@ -703,21 +961,10 @@ export function SettingsView() {
                                                 }
                                             >
                                                 {environmentsQuery.isFetching
-                                                    ? "检测中…"
-                                                    : "重新检测"}
+                                                    ? copy.settings.checking
+                                                    : copy.settings.detectAgain}
                                             </button>
                                         </div>
-                                        <p
-                                            style={{
-                                                margin: 0,
-                                                fontSize: 13,
-                                                color: "var(--text-secondary)",
-                                            }}
-                                        >
-                                            检测
-                                            Node.js、npm、Python、.NET、Java、Git
-                                            等常用本机运行环境；支持手动指定可执行文件或目录路径，缺失时可一键安装。
-                                        </p>
 
                                         {(environmentsQuery.data ?? []).map(
                                             (env) => {
@@ -775,7 +1022,7 @@ export function SettingsView() {
                                                                             ? t
                                                                                   .common
                                                                                   .available
-                                                                            : "未检测到"}
+                                                                            : copy.settings.undetected}
                                                                     </span>
                                                                     {env.version && (
                                                                         <span className="path-meta">
@@ -786,7 +1033,7 @@ export function SettingsView() {
                                                                     )}
                                                                     {env.customPath && (
                                                                         <span className="badge badge-modified">
-                                                                            自定义路径
+                                                                            {copy.settings.customPath}
                                                                         </span>
                                                                     )}
                                                                 </div>
@@ -799,7 +1046,7 @@ export function SettingsView() {
                                                                     {env.resolvedPath ??
                                                                         env.customPath ??
                                                                         env.installHint ??
-                                                                        "未在系统 PATH 中找到"}
+                                                                        copy.settings.missingFromPath}
                                                                 </span>
                                                             </div>
                                                             <div className="row-actions">
@@ -833,8 +1080,8 @@ export function SettingsView() {
                                                                               .common
                                                                               .cancel
                                                                         : env.isAvailable
-                                                                          ? "更换路径"
-                                                                          : "手动指定"}
+                                                                          ? copy.settings.changePath
+                                                                          : copy.settings.setPath}
                                                                 </button>
                                                                 {!env.isAvailable &&
                                                                     env.canInstall && (
@@ -852,8 +1099,8 @@ export function SettingsView() {
                                                                             }
                                                                         >
                                                                             {isInstalling
-                                                                                ? "安装中…"
-                                                                                : "一键安装"}
+                                                                                ? copy.settings.installing
+                                                                                : copy.settings.install}
                                                                         </button>
                                                                     )}
                                                                 {!env.isAvailable &&
@@ -879,7 +1126,7 @@ export function SettingsView() {
                                                                                 }
                                                                             }}
                                                                         >
-                                                                            官方下载
+                                                                            {copy.settings.officialDownload}
                                                                         </button>
                                                                     )}
                                                             </div>
@@ -907,7 +1154,7 @@ export function SettingsView() {
                                                                         value={
                                                                             envPathDraft
                                                                         }
-                                                                        placeholder={`选择或粘贴 ${env.name} 可执行文件 / bin 目录路径`}
+                                                                        placeholder={copy.settings.pathPlaceholder(env.name)}
                                                                         onChange={(
                                                                             e,
                                                                         ) =>
@@ -931,7 +1178,7 @@ export function SettingsView() {
                                                                             )
                                                                         }
                                                                     >
-                                                                        选择文件
+                                                                        {copy.settings.chooseFile}
                                                                     </button>
                                                                     <button
                                                                         className="btn-secondary"
@@ -946,7 +1193,7 @@ export function SettingsView() {
                                                                             )
                                                                         }
                                                                     >
-                                                                        选择目录
+                                                                        {copy.common.chooseDirectory}
                                                                     </button>
                                                                 </div>
                                                                 <div
@@ -968,7 +1215,7 @@ export function SettingsView() {
                                                                                 )
                                                                             }
                                                                         >
-                                                                            恢复自动
+                                                                            {copy.settings.useAutomaticPath}
                                                                         </button>
                                                                     )}
                                                                     <button
@@ -997,57 +1244,8 @@ export function SettingsView() {
                                             },
                                         )}
                                     </div>
-                                </p>
-                                <div className="path-row">
-                                    <div className="path-row-left">
-                                        <span
-                                            className={
-                                                workspaceQuery.data
-                                                    ?.defaultFolderPath
-                                                    ? "path-code"
-                                                    : undefined
-                                            }
-                                        >
-                                            {workspaceQuery.data
-                                                ?.defaultFolderPath ??
-                                                t.settings
-                                                    .defaultWorkspaceUnset}
-                                        </span>
-                                        <span className="path-meta">
-                                            {workspaceQuery.data
-                                                ?.defaultFolderName
-                                                ? `当前默认目录：${workspaceQuery.data.defaultFolderName}`
-                                                : "点击右侧按钮选择一个常用本机文件夹"}
-                                        </span>
-                                    </div>
-                                    <div className="row-actions">
-                                        <button
-                                            className="btn-primary"
-                                            type="button"
-                                            onClick={() =>
-                                                void handleSelectDefaultWorkspace()
-                                            }
-                                        >
-                                            {workspaceQuery.data
-                                                ?.defaultFolderPath
-                                                ? "更换目录"
-                                                : "选择目录"}
-                                        </button>
-                                        {workspaceQuery.data
-                                            ?.defaultFolderPath && (
-                                            <button
-                                                className="btn-secondary"
-                                                type="button"
-                                                onClick={() =>
-                                                    void handleClearDefaultWorkspace()
-                                                }
-                                            >
-                                                清除
-                                            </button>
-                                        )}
-                                    </div>
                                 </div>
-                            </div>
+                            </details>
                         </>
                     )}
 
@@ -1058,11 +1256,11 @@ export function SettingsView() {
                                     <div>
                                         <h2>
                                             {editingAgent.id
-                                                ? `编辑智能体 · ${editingAgent.name}`
-                                                : "设计新智能体"}
+                                                ? copy.settings.editAgent(editingAgent.name)
+                                                : copy.settings.newAgentTitle}
                                         </h2>
                                         <p>
-                                            定制名称、简介、模型与工作要求，右侧实时预览
+                                            {copy.settings.agentEditorDescription}
                                         </p>
                                     </div>
                                     <div className="row-actions">
@@ -1073,7 +1271,7 @@ export function SettingsView() {
                                                 setEditingAgent(null)
                                             }
                                         >
-                                            返回列表
+                                            {copy.settings.backToList}
                                         </button>
                                         <button
                                             className="btn-primary"
@@ -1091,17 +1289,17 @@ export function SettingsView() {
                                     <div className="studio-form">
                                         <div className="studio-group">
                                             <h3 className="studio-group-title">
-                                                基础身份
+                                                {copy.settings.agentIdentity}
                                             </h3>
                                             <div className="form-grid">
                                                 <div className="form-field">
-                                                    <label>名称</label>
+                                                    <label>{copy.settings.agentName}</label>
                                                     <input
                                                         className="form-input"
                                                         value={
                                                             editingAgent.name
                                                         }
-                                                        placeholder="例如：周报与复盘助手"
+                                                        placeholder={copy.settings.agentNamePlaceholder}
                                                         onChange={(e) =>
                                                             setEditingAgent({
                                                                 ...editingAgent,
@@ -1112,7 +1310,7 @@ export function SettingsView() {
                                                     />
                                                 </div>
                                                 <div className="form-field">
-                                                    <label>模型提供方</label>
+                                                    <label>{copy.settings.modelProvider}</label>
                                                     <select
                                                         className="form-select"
                                                         value={
@@ -1130,7 +1328,7 @@ export function SettingsView() {
                                                         }
                                                     >
                                                         <option value="">
-                                                            使用默认启用提供方
+                                                            {copy.settings.defaultProvider}
                                                         </option>
                                                         {providers.map((p) => (
                                                             <option
@@ -1146,7 +1344,7 @@ export function SettingsView() {
                                                 </div>
                                             </div>
                                             <div className="form-field">
-                                                <label>一句话简介</label>
+                                                <label>{copy.settings.shortDescription}</label>
                                                 <input
                                                     className="form-input"
                                                     value={
@@ -1162,7 +1360,7 @@ export function SettingsView() {
                                                 />
                                             </div>
                                             <div className="form-field">
-                                                <label>标识配色</label>
+                                                <label>{copy.settings.agentColor}</label>
                                                 <div className="color-swatches">
                                                     {PALETTE.map((hex) => (
                                                         <button
@@ -1189,7 +1387,7 @@ export function SettingsView() {
 
                                         <div className="studio-group">
                                             <h3 className="studio-group-title">
-                                                工作说明与风格
+                                                {copy.settings.instructions}
                                             </h3>
                                             <textarea
                                                 className="form-textarea"
@@ -1197,7 +1395,7 @@ export function SettingsView() {
                                                 value={
                                                     editingAgent.instructions
                                                 }
-                                                placeholder="描述该智能体的分析步骤、输出格式与表达风格……"
+                                                placeholder={copy.settings.instructionsPlaceholder}
                                                 onChange={(e) =>
                                                     setEditingAgent({
                                                         ...editingAgent,
@@ -1211,7 +1409,7 @@ export function SettingsView() {
 
                                     <aside className="studio-preview">
                                         <span className="preview-label">
-                                            实时预览
+                                            {copy.settings.livePreview}
                                         </span>
                                         <div className="preview-hero">
                                             <span
@@ -1222,7 +1420,7 @@ export function SettingsView() {
                                                 }}
                                             >
                                                 {initialsOf(
-                                                    editingAgent.name || "智",
+                                                    editingAgent.name || copy.settings.unnamedAgent,
                                                 )}
                                             </span>
                                             <div>
@@ -1232,7 +1430,7 @@ export function SettingsView() {
                                                     }}
                                                 >
                                                     {editingAgent.name ||
-                                                        "未命名智能体"}
+                                                        copy.settings.unnamedAgent}
                                                 </h4>
                                                 <span
                                                     style={{
@@ -1240,17 +1438,17 @@ export function SettingsView() {
                                                         color: "var(--text-muted)",
                                                     }}
                                                 >
-                                                    Peony 自定义智能体
+                                                    Peony
                                                 </span>
                                             </div>
                                         </div>
                                         <p className="agent-card-desc">
                                             {editingAgent.description ||
-                                                "填写简介后，这里会展示该智能体的工作定位。"}
+                                                copy.settings.noAgentDescription}
                                         </p>
                                         <div className="preview-bubble">
                                             {editingAgent.instructions ||
-                                                "在这里写下工作说明，智能体每次执行任务时都会遵循你的习惯。"}
+                                                copy.settings.noAgentInstructions}
                                         </div>
                                     </aside>
                                 </div>
@@ -1261,8 +1459,7 @@ export function SettingsView() {
                                     <div>
                                         <h2>{t.settings.navAgents}</h2>
                                         <p>
-                                            管理你设计的专属智能体，以及内置
-                                            Peony 与本机外部智能体运行时
+                                            {copy.settings.agentsDescription}
                                         </p>
                                     </div>
                                     <button
@@ -1281,7 +1478,7 @@ export function SettingsView() {
                                             })
                                         }
                                     >
-                                        + 设计新智能体
+                                        {copy.common.newAgent}
                                     </button>
                                 </div>
 
@@ -1289,8 +1486,7 @@ export function SettingsView() {
                                     <>
                                         <div className="section-bar">
                                             <h3>
-                                                自定义智能体（
-                                                {userDefinedAgents.length}）
+                                                {copy.settings.customAgents(userDefinedAgents.length)}
                                             </h3>
                                         </div>
                                         <div className="agent-card-grid">
@@ -1318,12 +1514,12 @@ export function SettingsView() {
                                                                 </h4>
                                                                 <span>
                                                                     {a.modelId ??
-                                                                        "默认模型"}
+                                                                        copy.settings.defaultModel}
                                                                 </span>
                                                             </div>
                                                         </div>
                                                         <span className="badge badge-added">
-                                                            自定义
+                                                            {copy.settings.custom}
                                                         </span>
                                                     </div>
                                                     <p className="agent-card-desc">
@@ -1361,7 +1557,7 @@ export function SettingsView() {
                                                                         },
                                                                     );
                                                                     showToast(
-                                                                        `已删除智能体：${a.name}`,
+                                                                        copy.settings.agentRemoved(a.name),
                                                                     );
                                                                 }}
                                                             >
@@ -1379,7 +1575,7 @@ export function SettingsView() {
                                 )}
 
                                 <div className="section-bar">
-                                    <h3>内置与本机智能体</h3>
+                                    <h3>{copy.settings.localAgents}</h3>
                                 </div>
                                 <div className="agent-card-grid">
                                     {adapters.map(renderAdapterCard)}
@@ -1392,6 +1588,7 @@ export function SettingsView() {
                             <div className="page-section-head">
                                 <div>
                                     <h2>{t.settings.navModels}</h2>
+                                    <p>{copy.settings.modelsDescription}</p>
                                 </div>
                                 {!creatingProvider && (
                                     <button
@@ -1402,7 +1599,7 @@ export function SettingsView() {
                                             setCreatingProvider(true);
                                         }}
                                     >
-                                        + {t.models.add}
+                                        {t.models.add}
                                     </button>
                                 )}
                             </div>
@@ -1424,6 +1621,40 @@ export function SettingsView() {
                                             {t.common.cancel}
                                         </button>
                                     </div>
+                                    {!editingProvider &&
+                                        (catalogQuery.data?.presets.length ?? 0) >
+                                            0 && (
+                                            <div className="form-field">
+                                                <label>{t.models.presets}</label>
+                                                <div
+                                                    style={{
+                                                        display: "flex",
+                                                        flexWrap: "wrap",
+                                                        gap: "6px",
+                                                    }}
+                                                >
+                                                    {catalogQuery.data!.presets.map(
+                                                        (preset) => (
+                                                            <button
+                                                                key={preset.id}
+                                                                type="button"
+                                                                className="btn-secondary"
+                                                                disabled={
+                                                                    savingProvider
+                                                                }
+                                                                onClick={() =>
+                                                                    applyPreset(
+                                                                        preset,
+                                                                    )
+                                                                }
+                                                            >
+                                                                {preset.name}
+                                                            </button>
+                                                        ),
+                                                    )}
+                                                </div>
+                                            </div>
+                                        )}
                                     <div className="form-grid">
                                         <div className="form-field">
                                             <label htmlFor="provider-name">
@@ -1442,48 +1673,93 @@ export function SettingsView() {
                                             />
                                         </div>
                                         <div className="form-field">
-                                            <label htmlFor="provider-type">
-                                                {t.models.protocol}
+                                            <label htmlFor="provider-service">
+                                                {t.models.serviceType}
                                             </label>
                                             <select
-                                                id="provider-type"
-                                                disabled={savingProvider}
+                                                id="provider-service"
                                                 className="form-select"
-                                                value={providerType}
-                                                onChange={(e) => {
-                                                    setProviderType(
-                                                        e.target
-                                                            .value as ModelProviderType,
+                                                disabled={savingProvider}
+                                                value={providerEndpointType}
+                                                onChange={(event) => {
+                                                    const endpoint = event
+                                                        .target
+                                                        .value as ModelEndpointType;
+                                                    setProviderEndpointType(
+                                                        endpoint,
                                                     );
-                                                    setProviderAuthenticationMethod(
-                                                        "ApiKey",
-                                                    );
-                                                    setProviderTenantId("");
-                                                    setProviderSubscriptionId(
-                                                        "",
-                                                    );
-                                                    setProviderClientId("");
-                                                    setProviderSecret("");
-                                                    setProviderBaseUrl("");
+                                                    if (
+                                                        !ENDPOINT_FORMATS[
+                                                            endpoint
+                                                        ].includes(
+                                                            providerApiFormat,
+                                                        )
+                                                    )
+                                                        setProviderApiFormat(
+                                                            ENDPOINT_FORMATS[
+                                                                endpoint
+                                                            ][0],
+                                                        );
+                                                    if (
+                                                        isAzureEndpoint(
+                                                            endpoint,
+                                                        ) &&
+                                                        !editingProvider
+                                                    ) {
+                                                        setProviderAuthenticationMethod(
+                                                            "DefaultAzureCredential",
+                                                        );
+                                                        setProviderSecret("");
+                                                        setProviderTenantId("");
+                                                        setProviderSubscriptionId("");
+                                                        setProviderClientId("");
+                                                    } else if (
+                                                        (!isAzureEndpoint(
+                                                            endpoint,
+                                                        ) &&
+                                                            (providerAuthenticationMethod ===
+                                                                "AzureCli" ||
+                                                                providerAuthenticationMethod ===
+                                                                    "ClientSecret" ||
+                                                                providerAuthenticationMethod ===
+                                                                    "DefaultAzureCredential")) ||
+                                                        (endpoint !== "Custom" &&
+                                                            providerAuthenticationMethod ===
+                                                                "None")
+                                                    )
+                                                        setProviderAuthenticationMethod(
+                                                            "ApiKey",
+                                                        );
                                                 }}
                                             >
-                                                <option value="OpenAIChatCompletion">
-                                                    OpenAI Chat Completion
+                                                <option value="Azure">
+                                                    Azure
                                                 </option>
-                                                <option value="ClaudeMessages">
-                                                    Claude Messages (Anthropic)
+                                                <option value="OpenAI">
+                                                    OpenAI
                                                 </option>
-                                                <option value="OpenAICompatible">
+                                                <option value="Anthropic">
+                                                    Anthropic
+                                                </option>
+                                                <option value="Aws">
+                                                    AWS
+                                                </option>
+                                                <option value="Google">
+                                                    Google
+                                                </option>
+                                                <option value="DeepSeek">
+                                                    DeepSeek
+                                                </option>
+                                                <option value="Custom">
                                                     {t.models.compatible}
-                                                </option>
-                                                <option value="AzureOpenAI">
-                                                    Azure OpenAI
                                                 </option>
                                             </select>
                                         </div>
                                         <div className="form-field">
                                             <label htmlFor="provider-model">
-                                                {providerType === "AzureOpenAI"
+                                                {isAzureEndpoint(
+                                                    providerEndpointType,
+                                                )
                                                     ? t.models.deployment
                                                     : t.models.model}
                                             </label>
@@ -1500,8 +1776,56 @@ export function SettingsView() {
                                             />
                                         </div>
                                         <div className="form-field">
+                                            <label htmlFor="provider-type">
+                                                {t.models.protocol}
+                                            </label>
+                                            <select
+                                                id="provider-type"
+                                                disabled={savingProvider}
+                                                className="form-select"
+                                                value={providerApiFormat}
+                                                onChange={(e) => {
+                                                    const format = e.target
+                                                        .value as ModelApiFormat;
+                                                    setProviderApiFormat(
+                                                        format,
+                                                    );
+                                                    if (
+                                                        format ===
+                                                            "GeminiGenerateContent" &&
+                                                        providerAuthenticationMethod ===
+                                                            "None"
+                                                    )
+                                                        setProviderAuthenticationMethod(
+                                                            "ApiKey",
+                                                        );
+                                                }}
+                                            >
+                                                {ENDPOINT_FORMATS[
+                                                    providerEndpointType
+                                                ].map((format) => (
+                                                    <option
+                                                        key={format}
+                                                        value={format}
+                                                    >
+                                                        {
+                                                            API_FORMAT_LABELS[
+                                                                format
+                                                            ]
+                                                        }
+                                                    </option>
+                                                ))}
+                                            </select>
+                                        </div>
+                                        <div className="form-field">
                                             <label htmlFor="provider-endpoint">
-                                                {providerType === "AzureOpenAI"
+                                                {isAzureEndpoint(
+                                                    providerEndpointType,
+                                                ) ||
+                                                providerEndpointType ===
+                                                    "Aws" ||
+                                                providerEndpointType ===
+                                                    "Custom"
                                                     ? t.models.endpoint
                                                     : t.models.optionalEndpoint}
                                             </label>
@@ -1511,10 +1835,16 @@ export function SettingsView() {
                                                 className="form-input"
                                                 value={providerBaseUrl}
                                                 placeholder={
-                                                    providerType ===
-                                                    "AzureOpenAI"
-                                                        ? "https://resource.openai.azure.com"
-                                                        : "http://127.0.0.1:11434/v1"
+                                                    providerEndpointType ===
+                                                    "Azure"
+                                                        ? "https://resource.services.ai.azure.com"
+                                                        : providerEndpointType ===
+                                                            "Aws"
+                                                          ? "https://bedrock-runtime.us-east-1.amazonaws.com"
+                                                          : providerEndpointType ===
+                                                              "DeepSeek"
+                                                            ? "https://api.deepseek.com/v1"
+                                                            : "http://127.0.0.1:11434/v1"
                                                 }
                                                 onChange={(e) =>
                                                     setProviderBaseUrl(
@@ -1523,73 +1853,112 @@ export function SettingsView() {
                                                 }
                                             />
                                         </div>
-                                    </div>
-                                    {providerType === "AzureOpenAI" && (
-                                        <div className="form-grid">
-                                            <div className="form-field">
-                                                <label htmlFor="provider-authentication">
-                                                    {t.models.authentication}
-                                                </label>
-                                                <select
-                                                    id="provider-authentication"
-                                                    className="form-select"
-                                                    value={
-                                                        providerAuthenticationMethod
-                                                    }
-                                                    disabled={savingProvider}
-                                                    onChange={(event) => {
-                                                        setProviderAuthenticationMethod(
-                                                            event.target
-                                                                .value as ModelAuthenticationMethod,
-                                                        );
-                                                        setProviderSecret("");
-                                                        setProviderTenantId("");
-                                                        setProviderSubscriptionId(
-                                                            "",
-                                                        );
-                                                        setProviderClientId("");
-                                                    }}
-                                                >
-                                                    <option value="ApiKey">
-                                                        {t.models.apiKey}
+                                        <div className="form-field">
+                                            <label htmlFor="provider-authentication">
+                                                {t.models.authentication}
+                                            </label>
+                                            <select
+                                                id="provider-authentication"
+                                                className="form-select"
+                                                value={
+                                                    providerAuthenticationMethod
+                                                }
+                                                disabled={savingProvider}
+                                                onChange={(event) => {
+                                                    setProviderAuthenticationMethod(
+                                                        event.target
+                                                            .value as ModelAuthenticationMethod,
+                                                    );
+                                                    setProviderSecret("");
+                                                    setProviderTenantId("");
+                                                    setProviderSubscriptionId(
+                                                        "",
+                                                    );
+                                                    setProviderClientId("");
+                                                }}
+                                            >
+                                                {isAzureEndpoint(
+                                                    providerEndpointType,
+                                                ) && (
+                                                    <option value="DefaultAzureCredential">
+                                                        {
+                                                            t.models
+                                                                .defaultAzureCredential
+                                                        }
                                                     </option>
+                                                )}
+                                                <option value="ApiKey">
+                                                    {t.models.apiKey}
+                                                </option>
+                                                {isAzureEndpoint(
+                                                    providerEndpointType,
+                                                ) && (
                                                     <option value="AzureCli">
                                                         {t.models.azureCli}
                                                     </option>
+                                                )}
+                                                {isAzureEndpoint(
+                                                    providerEndpointType,
+                                                ) && (
                                                     <option value="ClientSecret">
                                                         {
                                                             t.models
                                                                 .clientSecretAuth
                                                         }
                                                     </option>
-                                                </select>
-                                            </div>
-                                            {providerAuthenticationMethod !==
-                                                "ApiKey" && (
-                                                <div className="form-field">
-                                                    <label htmlFor="provider-tenant">
-                                                        {providerAuthenticationMethod ===
-                                                        "AzureCli"
-                                                            ? t.models
-                                                                  .optionalTenant
-                                                            : t.models.tenant}
-                                                    </label>
-                                                    <input
-                                                        id="provider-tenant"
-                                                        className="form-input"
-                                                        value={providerTenantId}
-                                                        disabled={
-                                                            savingProvider
-                                                        }
-                                                        onChange={(event) =>
-                                                            setProviderTenantId(
-                                                                event.target
-                                                                    .value,
-                                                            )
-                                                        }
-                                                    />
-                                                </div>
-                                            )}
+                                                )}
+                                                {providerEndpointType ===
+                                                    "Custom" &&
+                                                    providerApiFormat !==
+                                                        "GeminiGenerateContent" && (
+                                                        <option value="None">
+                                                            {
+                                                                t.models
+                                                                    .noAuthentication
+                                                            }
+                                                        </option>
+                                                    )}
+                                            </select>
+                                        </div>
+                                    </div>
+                                    {isAzureEndpoint(providerEndpointType) &&
+                                        (providerAuthenticationMethod ===
+                                            "AzureCli" ||
+                                            providerAuthenticationMethod ===
+                                                "ClientSecret") && (
+                                        <div className="form-grid">
+                                            {isAzureEndpoint(
+                                                providerEndpointType,
+                                            ) &&
+                                                (providerAuthenticationMethod === "AzureCli" ||
+                                                    providerAuthenticationMethod === "ClientSecret") && (
+                                                    <div className="form-field">
+                                                        <label htmlFor="provider-tenant">
+                                                            {providerAuthenticationMethod ===
+                                                            "AzureCli"
+                                                                ? t.models
+                                                                      .optionalTenant
+                                                                : t.models
+                                                                      .tenant}
+                                                        </label>
+                                                        <input
+                                                            id="provider-tenant"
+                                                            className="form-input"
+                                                            value={
+                                                                providerTenantId
+                                                            }
+                                                            disabled={
+                                                                savingProvider
+                                                            }
+                                                            onChange={(event) =>
+                                                                setProviderTenantId(
+                                                                    event.target
+                                                                        .value,
+                                                                )
+                                                            }
+                                                        />
+                                                    </div>
+                                                )}
                                             {providerAuthenticationMethod ===
                                                 "AzureCli" && (
                                                 <div className="form-field">
@@ -1641,8 +2010,10 @@ export function SettingsView() {
                                             )}
                                         </div>
                                     )}
-                                    {providerAuthenticationMethod !==
-                                        "AzureCli" && (
+                                    {(providerAuthenticationMethod ===
+                                        "ApiKey" ||
+                                        providerAuthenticationMethod ===
+                                            "ClientSecret") && (
                                         <div className="form-field">
                                             <label htmlFor="provider-secret">
                                                 {providerAuthenticationMethod ===
@@ -1668,7 +2039,7 @@ export function SettingsView() {
                                     <div className="profile-actions">
                                         <button
                                             disabled={savingProvider}
-                                            className="btn-primary"
+                                            className="btn-primary ms-auto"
                                             type="button"
                                             onClick={() =>
                                                 void handleSaveProvider()
@@ -1693,9 +2064,25 @@ export function SettingsView() {
                                                 {p.name} · {p.defaultModel}
                                             </h4>
                                             <p>
-                                                {typeof p.type === "number"
-                                                    ? PROVIDER_TYPES[p.type]
-                                                    : p.type}
+                                                {
+                                                    API_FORMAT_LABELS[
+                                                        typeof p.apiFormat ===
+                                                        "number"
+                                                            ? API_FORMATS[
+                                                                  p.apiFormat
+                                                              ]
+                                                            : p.apiFormat
+                                                    ]
+                                                }
+                                                {` · ${formatEndpointLabel(
+                                                    typeof p.endpointType ===
+                                                        "number"
+                                                        ? ENDPOINT_TYPES[
+                                                              p.endpointType
+                                                          ]
+                                                        : p.endpointType,
+                                                    t.models.compatible,
+                                                )}`}
                                                 {` · ${typeof p.authenticationMethod === "number" ? AUTHENTICATION_METHODS[p.authenticationMethod] : p.authenticationMethod}`}
                                                 {p.baseUrl
                                                     ? ` · ${p.baseUrl}`
@@ -1719,7 +2106,8 @@ export function SettingsView() {
                                                     testingProviderId !==
                                                         null || savingProvider
                                                 }
-                                                className="btn-secondary"
+                                                aria-busy={testingProviderId === p.id}
+                                                className="btn-secondary relative"
                                                 type="button"
                                                 onClick={async () => {
                                                     setTestingProviderId(p.id);
@@ -1728,9 +2116,10 @@ export function SettingsView() {
                                                             await hostClient.testModelProvider(
                                                                 p.id,
                                                             );
-                                                        showToast(
-                                                            `${res.success ? t.models.testSuccess : t.models.testFailure}: ${res.message}`,
-                                                        );
+                                                            const messages = resources[useAppStore.getState().locale].models;
+                                                            showToast(res.success
+                                                                ? `${messages.testSuccess}: ${res.message}`
+                                                                : `${messages.testFailure}: ${connectionTestFailureDetail(messages.testFailureDetails, res.errorCode)}`);
                                                     } catch (error) {
                                                         showToast(
                                                             error instanceof
@@ -1745,7 +2134,21 @@ export function SettingsView() {
                                                     }
                                                 }}
                                             >
-                                                {t.common.test}
+                                                <span
+                                                    className={
+                                                        testingProviderId === p.id
+                                                            ? "opacity-0"
+                                                            : undefined
+                                                    }
+                                                >
+                                                    {t.common.test}
+                                                </span>
+                                                {testingProviderId === p.id && (
+                                                    <LoaderCircle
+                                                        aria-hidden="true"
+                                                        className="absolute inset-0 m-auto size-3.5 motion-safe:animate-spin"
+                                                    />
+                                                )}
                                             </button>
                                             <button
                                                 disabled={
@@ -1755,6 +2158,9 @@ export function SettingsView() {
                                                 className="btn-ghost-danger"
                                                 type="button"
                                                 onClick={async () => {
+                                                    await hostClient.deleteModelProvider(
+                                                        p.id,
+                                                    );
                                                     if (
                                                         window.peonyai
                                                             ?.deleteSecret
@@ -1763,9 +2169,6 @@ export function SettingsView() {
                                                             `model:${p.id}`,
                                                         );
                                                     }
-                                                    await hostClient.deleteModelProvider(
-                                                        p.id,
-                                                    );
                                                     await queryClient.invalidateQueries(
                                                         {
                                                             queryKey: [
@@ -1789,42 +2192,6 @@ export function SettingsView() {
                                     </div>
                                 ))
                             )}
-                        </>
-                    )}
-
-                    {settingsSection === "safety" && (
-                        <>
-                            <div className="page-section-head">
-                                <div>
-                                    <h2>{t.settings.navSafety}</h2>
-                                    <p>
-                                        保护你的本机文件夹，确保每一次改动都可控、可撤销
-                                    </p>
-                                </div>
-                            </div>
-                            <div className="pref-row">
-                                <div>
-                                    <h4>仅访问你选择的文件夹</h4>
-                                    <p>
-                                        智能体默认只在当前任务绑定的文件夹内工作，越界访问会被拦截。
-                                    </p>
-                                </div>
-                                <span className="badge badge-added">
-                                    {t.common.enabled}
-                                </span>
-                            </div>
-                            <div className="pref-row">
-                                <div>
-                                    <h4>修改前自动备份原文件</h4>
-                                    <p>
-                                        非 Git
-                                        目录也会在修改或删除前自动留存备份，随时可一键恢复原样。
-                                    </p>
-                                </div>
-                                <span className="badge badge-added">
-                                    {t.common.enabled}
-                                </span>
-                            </div>
                         </>
                     )}
                 </div>

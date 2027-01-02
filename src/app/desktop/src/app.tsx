@@ -1,8 +1,12 @@
-import { useEffect } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Search } from "lucide-react";
+import { GlobalSearchModal } from "./components/global-search-modal";
+import { NoticeBar } from "./components/notice-bar";
 import { resources } from "./shared/i18n/resources";
 import { hostClient } from "./shared/network/host-client";
-import { useAppStore, type PrimaryView } from "./stores/app-store";
+import { useLocalService } from "./shared/network/use-local-service";
+import { useAppStore, type GlobalNotice, type PrimaryView } from "./stores/app-store";
 import { HomeView } from "./views/home-view";
 import { SchedulesView } from "./views/schedules-view";
 import { SettingsView } from "./views/settings-view";
@@ -23,29 +27,81 @@ export function App() {
     setActiveView,
     setSettingsSection,
     toastMessage,
+    notices,
+    removeNotice,
   } = useAppStore();
 
   const t = resources[locale];
+  const [searchOpen, setSearchOpen] = useState(false);
+  const service = useLocalService();
+  const serviceOnline = service.state === "online";
+  const queryClient = useQueryClient();
   const profilesQuery = useQuery({ queryKey: ["profiles"], queryFn: hostClient.listProfiles });
   const activeProfile = (profilesQuery.data ?? []).find((p) => p.isActive) ?? profilesQuery.data?.[0];
 
   useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        setSearchOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
+  useEffect(() => {
+    if (!serviceOnline) return;
+    let active = true;
     const syncSecrets = async () => {
-      if (!window.peonyai?.loadAllSecrets) return;
       try {
-        const secrets = await window.peonyai.loadAllSecrets();
+        const secrets = await window.peonyai?.loadAllSecrets?.() ?? {};
+        const channelSecretsByChannel = new Map<string, Record<string, string>>();
         for (const [key, value] of Object.entries(secrets)) {
-          if (key.startsWith("model:") && value) {
+          if (!active || !value) continue;
+          if (key.startsWith("model:")) {
             const providerId = key.slice("model:".length);
             await hostClient.setModelSecret(providerId, value);
+          } else if (key.startsWith("channel:")) {
+            const rest = key.slice("channel:".length);
+            const sep = rest.indexOf(":");
+            if (sep > 0 && sep < rest.length - 1) {
+              const channelId = rest.slice(0, sep);
+              const fieldKey = rest.slice(sep + 1);
+              const bucket = channelSecretsByChannel.get(channelId) ?? {};
+              bucket[fieldKey] = value;
+              channelSecretsByChannel.set(channelId, bucket);
+            }
+          }
+        }
+        for (const [channelId, bucket] of channelSecretsByChannel.entries()) {
+          if (active) {
+            await hostClient.setChannelSecrets(channelId, bucket);
           }
         }
       } catch {
-        // Host may still be starting during dev; ignore silently.
+        // A secret sync failure must not block recovery of workspace data.
+      } finally {
+        if (active) void queryClient.invalidateQueries({ predicate: (query) => query.queryKey[0] !== "local-service" });
       }
     };
     void syncSecrets();
-  }, []);
+    return () => { active = false; };
+  }, [queryClient, serviceOnline]);
+
+  const openDiagnostics = () => {
+    setSettingsSection("connection");
+    setActiveView("settings");
+  };
+  const serviceNotice: GlobalNotice | null = service.state === "online" || service.state === "checking" ? null : {
+    id: "local-service",
+    message: t.connection[service.state],
+    warning: service.state === "offline" || service.state === "failed",
+    actions: service.state === "offline" || service.state === "failed" ? [
+      { label: t.connection.retry, onSelect: () => service.retry(), disabled: service.retrying },
+      { label: t.connection.diagnostics, onSelect: openDiagnostics },
+    ] : [],
+  };
 
   const navItems: Array<{ id: PrimaryView; title: string; icon: React.ReactNode }> = [
     {
@@ -96,13 +152,10 @@ export function App() {
           <button
             className="rail-brand"
             type="button"
-            title="Peony AI"
+            title="Peony"
             onClick={() => setActiveView("home")}
           >
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
-              <circle cx="12" cy="12" r="9" stroke="currentColor" strokeWidth="2" opacity="0.35" />
-              <circle cx="12" cy="12" r="5" fill="currentColor" />
-            </svg>
+            <img src="./logo.svg" alt="Peony" width="32" height="32" />
           </button>
         </div>
 
@@ -123,9 +176,19 @@ export function App() {
 
         <div className="rail-bottom">
           <button
+            className="rail-item"
+            type="button"
+            title={locale === "zh-CN" ? "全局搜索 (⌘K)" : "Search (⌘K)"}
+            aria-label={locale === "zh-CN" ? "全局搜索" : "Search"}
+            onClick={() => setSearchOpen(true)}
+          >
+            <Search size={17} aria-hidden="true" />
+          </button>
+          <button
             className="rail-item rail-lang"
             type="button"
-            title="Language"
+            title={t.rail.toggleLanguage}
+            aria-label={t.rail.toggleLanguage}
             onClick={toggleLocale}
           >
             {locale === "zh-CN" ? "EN" : "中"}
@@ -155,10 +218,19 @@ export function App() {
         </div>
       </nav>
 
-      {activeView === "home" && <HomeView />}
-      {activeView === "skills" && <SkillsView />}
-      {activeView === "schedules" && <SchedulesView />}
-      {activeView === "settings" && <SettingsView />}
+      <div className="app-main">
+        {(serviceNotice ? [serviceNotice, ...notices] : notices).map((notice) => (
+          <NoticeBar key={notice.id} notice={notice} closeLabel={t.connection.closeNotice} onClose={() => removeNotice(notice.id)} />
+        ))}
+        <div className="app-surface">
+          {activeView === "home" && <HomeView />}
+          {activeView === "skills" && <SkillsView />}
+          {activeView === "schedules" && <SchedulesView />}
+          {activeView === "settings" && <SettingsView service={service} />}
+        </div>
+      </div>
+
+      <GlobalSearchModal open={searchOpen} onClose={() => setSearchOpen(false)} />
 
       {toastMessage && (
         <div className="toast" role="status" aria-live="polite">

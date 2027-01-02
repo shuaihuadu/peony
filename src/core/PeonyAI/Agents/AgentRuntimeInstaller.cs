@@ -1,5 +1,8 @@
 // Copyright (c) ShuaiHua Du. All rights reserved.
 
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+
 namespace PeonyAI;
 
 /// <summary>
@@ -11,13 +14,15 @@ namespace PeonyAI;
 /// <param name="processRunner">可选的外部进程运行器。</param>
 /// <param name="descriptors">可选的运行时安装包描述符集合（由各外部适配器插件自注册）。</param>
 /// <param name="strategies">可选的安装策略集合。</param>
+/// <param name="logger">记录安装结果和设置读取故障；为空时不输出日志。</param>
 public sealed partial class AgentRuntimeInstaller(
     RuntimeEnvironmentService? runtimeEnvironmentService = null,
     IHttpClientFactory? httpClientFactory = null,
-    IWorkspaceStore? store = null,
+    IAppSettingsStore? store = null,
     IExternalProcessRunner? processRunner = null,
     IEnumerable<IntegratedAgentPackageDescriptor>? descriptors = null,
-    IEnumerable<IIntegratedAgentInstaller>? strategies = null)
+    IEnumerable<IIntegratedAgentInstaller>? strategies = null,
+    ILogger<AgentRuntimeInstaller>? logger = null)
 {
     private const string PreferredExecutablesSettingsKey = "preferred_agent_executables";
     private static readonly TimeSpan registryCacheTtl = TimeSpan.FromMinutes(10);
@@ -27,7 +32,7 @@ public sealed partial class AgentRuntimeInstaller(
         new("peony", "builtin", ManualGuidance: "Peony 是默认内置智能体，无需单独安装。"),
         new("codex", "npm", "@openai/codex@latest", "codex"),
         new("claude-code", "npm", "@anthropic-ai/claude-code@latest", "claude"),
-        new("github-copilot", "npm", "@github/copilot@latest", "copilot"),
+        new("github-copilot", "builtin", ManualGuidance: "GitHub Copilot 使用应用内置的官方 SDK 运行时，随 Peony 版本一并更新。"),
         new("pi-agent", "npm", "@mariozechner/pi-coding-agent@latest", "pi"),
         new("antigravity", "antigravity-script", ExecutableName: "agy"),
         new("acp", "manual", ManualGuidance: "ACP 为通用协议适配器，请在环境变量 PEONYAI_ACP_COMMAND 中配置任意兼容 ACP 的本机可执行命令。"),
@@ -41,6 +46,24 @@ public sealed partial class AgentRuntimeInstaller(
         httpClientFactory,
         strategies);
     private readonly ConcurrentDictionary<string, (string Version, DateTimeOffset FetchedAt)> _latestVersionCache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, string> _preferredExecutables = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ILogger<AgentRuntimeInstaller> _logger = logger ?? NullLogger<AgentRuntimeInstaller>.Instance;
+
+    /// <summary>
+    /// 创建不输出运行日志的外部智能体运行时安装器。
+    /// </summary>
+    /// <param name="runtimeEnvironmentService">本机运行环境解析服务；为空时不读取用户自定义路径。</param>
+    /// <param name="httpClientFactory">HTTP 客户端工厂；为空时由安装策略创建客户端。</param>
+    /// <param name="store">设置存储；为空时不保存首选执行路径。</param>
+    /// <param name="processRunner">外部进程运行器；为空时使用默认运行器。</param>
+    /// <param name="descriptors">附加的运行时安装描述；为空时只使用内置描述。</param>
+    /// <param name="strategies">附加的安装策略；为空时只使用内置策略。</param>
+    public AgentRuntimeInstaller(RuntimeEnvironmentService? runtimeEnvironmentService, IHttpClientFactory? httpClientFactory,
+        IAppSettingsStore? store, IExternalProcessRunner? processRunner, IEnumerable<IntegratedAgentPackageDescriptor>? descriptors,
+        IEnumerable<IIntegratedAgentInstaller>? strategies)
+        : this(runtimeEnvironmentService, httpClientFactory, store, processRunner, descriptors, strategies, logger: null)
+    {
+    }
 
     /// <summary>
     /// 在宿主启动时从本地存储加载已记录的外部智能体首选可执行文件路径，防止被 PATH 中靠前的旧副本遮蔽。
@@ -74,13 +97,14 @@ public sealed partial class AgentRuntimeInstaller(
                     && !string.IsNullOrWhiteSpace(pair.Value)
                     && File.Exists(pair.Value))
                 {
+                    this._preferredExecutables[pair.Key.Trim()] = pair.Value.Trim();
                     this._processRunner.ExecutableLocator.RegisterPreferred(pair.Key, pair.Value);
                 }
             }
         }
-        catch (JsonException)
+        catch (JsonException exception)
         {
-            // Ignore malformed persisted executable map.
+            this._logger.LogWarning("Preferred agent executable settings could not be read: {ErrorType}.", exception.GetType().Name);
         }
     }
 
@@ -88,7 +112,7 @@ public sealed partial class AgentRuntimeInstaller(
     /// 查询指定外部智能体是否支持通过内置包管理器一键安装最新版。
     /// </summary>
     /// <param name="agentId">智能体标识。</param>
-    /// <param name="packageName">对应的 npm 包名。</param>
+    /// <param name="packageName">对应的 npm 包名；不支持 npm 安装时为空字符串。</param>
     /// <returns>支持一键安装时返回 <see langword="true"/>。</returns>
     public static bool TryGetNpmPackage(string agentId, out string packageName)
     {
@@ -112,7 +136,8 @@ public sealed partial class AgentRuntimeInstaller(
     /// </summary>
     /// <param name="agentId">智能体标识。</param>
     /// <param name="cancellationToken">取消令牌。</param>
-    /// <returns>安装结果。</returns>
+    /// <returns>安装结果；内置运行时无需安装，返回成功；需要手工安装或不支持自动安装时返回失败和提示。</returns>
+    /// <remarks>安装成功后清除版本查询缓存；若安装策略返回了可执行文件路径，则将它设为首选路径。</remarks>
     public async Task<IntegratedAgentInstallResult> InstallLatestAsync(string agentId, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(agentId);
@@ -150,6 +175,12 @@ public sealed partial class AgentRuntimeInstaller(
             {
                 await this.PinPreferredExecutableAsync(descriptor.ExecutableName, installedBinary, cancellationToken).ConfigureAwait(false);
             }
+
+            this._logger.LogInformation("Runtime installation for agent {AgentId} succeeded.", normalized);
+        }
+        else
+        {
+            this._logger.LogWarning("Runtime installation for agent {AgentId} failed.", normalized);
         }
 
         return result;
@@ -284,8 +315,70 @@ public sealed partial class AgentRuntimeInstaller(
         return version;
     }
 
+    /// <summary>
+    /// 查询指定外部智能体已配置的自定义或固定可执行文件路径，以及当前实际解析到的可执行文件路径。
+    /// </summary>
+    /// <param name="agentId">智能体标识。</param>
+    /// <returns>自定义路径与当前实际解析路径；该智能体不对应外部 CLI 命令时均返回 <see langword="null"/>。</returns>
+    public (string? CustomPath, string? ResolvedPath) GetExecutablePaths(string agentId)
+    {
+        if (string.IsNullOrWhiteSpace(agentId)
+            || !this._descriptors.TryGetValue(agentId.Trim(), out IntegratedAgentPackageDescriptor? descriptor)
+            || string.IsNullOrWhiteSpace(descriptor.ExecutableName))
+        {
+            return (null, null);
+        }
+
+        string cliName = descriptor.ExecutableName;
+        string? custom = this._preferredExecutables.TryGetValue(cliName, out string? pinned) && File.Exists(pinned)
+            ? pinned
+            : null;
+        string resolved = this._processRunner.ExecutableLocator.Resolve(cliName);
+        string? resolvedPath = Path.IsPathRooted(resolved) && File.Exists(resolved)
+            ? resolved
+            : null;
+        return (custom, resolvedPath);
+    }
+
+    /// <summary>
+    /// 为指定外部智能体设置或清除自定义的本地 CLI 可执行文件路径，并同步持久化到应用设置。
+    /// </summary>
+    /// <param name="agentId">智能体标识。</param>
+    /// <param name="executablePath">可执行文件的绝对路径；为空或仅含空白时恢复自动探测。</param>
+    /// <param name="cancellationToken">取消令牌。</param>
+    /// <returns>操作结果（成功时包含更新后的自定义路径与实际解析路径）。</returns>
+    public async Task<OperationResult<(string? CustomPath, string? ResolvedPath)>> SetCustomExecutablePathAsync(
+        string agentId,
+        string? executablePath,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(agentId)
+            || !this._descriptors.TryGetValue(agentId.Trim(), out IntegratedAgentPackageDescriptor? descriptor)
+            || string.IsNullOrWhiteSpace(descriptor.ExecutableName))
+        {
+            return new(default, PeonyErrors.AgentExecutableUnsupported);
+        }
+
+        string cliName = descriptor.ExecutableName;
+        if (string.IsNullOrWhiteSpace(executablePath))
+        {
+            await this.ClearPreferredExecutableAsync(cliName, cancellationToken).ConfigureAwait(false);
+            return new(this.GetExecutablePaths(agentId));
+        }
+
+        string trimmed = executablePath.Trim();
+        if (!Path.IsPathRooted(trimmed) || !File.Exists(trimmed))
+        {
+            return new(default, PeonyErrors.AgentExecutableNotFound);
+        }
+
+        await this.PinPreferredExecutableAsync(cliName, trimmed, cancellationToken).ConfigureAwait(false);
+        return new(this.GetExecutablePaths(agentId));
+    }
+
     private async Task PinPreferredExecutableAsync(string cliName, string foundPath, CancellationToken cancellationToken)
     {
+        this._preferredExecutables[cliName] = foundPath;
         this._processRunner.ExecutableLocator.RegisterPreferred(cliName, foundPath);
 
         if (store is null)
@@ -293,30 +386,61 @@ public sealed partial class AgentRuntimeInstaller(
             return;
         }
 
-        Dictionary<string, string> saved = new(StringComparer.OrdinalIgnoreCase);
-        string? raw = await store.GetSettingAsync(PreferredExecutablesSettingsKey, cancellationToken).ConfigureAwait(false);
-        if (!string.IsNullOrWhiteSpace(raw))
-        {
-            try
-            {
-                Dictionary<string, string>? existing = JsonSerializer.Deserialize<Dictionary<string, string>>(raw, JsonDefaults.Web);
-                if (existing is not null)
-                {
-                    foreach (KeyValuePair<string, string> pair in existing)
-                    {
-                        saved[pair.Key] = pair.Value;
-                    }
-                }
-            }
-            catch (JsonException)
-            {
-                // Overwrite corrupted JSON.
-            }
-        }
-
+        Dictionary<string, string> saved = await this.ReadPreferredExecutablesMapAsync(cancellationToken).ConfigureAwait(false);
         saved[cliName] = foundPath;
         string serialized = JsonSerializer.Serialize(saved, JsonDefaults.Web);
         await store.SetSettingAsync(PreferredExecutablesSettingsKey, serialized, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task ClearPreferredExecutableAsync(string cliName, CancellationToken cancellationToken)
+    {
+        this._preferredExecutables.TryRemove(cliName, out _);
+        this._processRunner.ExecutableLocator.ClearPreferred(cliName);
+
+        if (store is null)
+        {
+            return;
+        }
+
+        Dictionary<string, string> saved = await this.ReadPreferredExecutablesMapAsync(cancellationToken).ConfigureAwait(false);
+        if (saved.Remove(cliName))
+        {
+            string serialized = JsonSerializer.Serialize(saved, JsonDefaults.Web);
+            await store.SetSettingAsync(PreferredExecutablesSettingsKey, serialized, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    private async Task<Dictionary<string, string>> ReadPreferredExecutablesMapAsync(CancellationToken cancellationToken)
+    {
+        Dictionary<string, string> saved = new(StringComparer.OrdinalIgnoreCase);
+        if (store is null)
+        {
+            return saved;
+        }
+
+        string? raw = await store.GetSettingAsync(PreferredExecutablesSettingsKey, cancellationToken).ConfigureAwait(false);
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return saved;
+        }
+
+        try
+        {
+            Dictionary<string, string>? existing = JsonSerializer.Deserialize<Dictionary<string, string>>(raw, JsonDefaults.Web);
+            if (existing is not null)
+            {
+                foreach (KeyValuePair<string, string> pair in existing)
+                {
+                    saved[pair.Key] = pair.Value;
+                }
+            }
+        }
+        catch (JsonException)
+        {
+            // Overwrite corrupted JSON.
+        }
+
+        return saved;
     }
 
     private static Dictionary<string, IntegratedAgentPackageDescriptor> BuildDescriptorMap(

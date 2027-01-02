@@ -1,7 +1,17 @@
-import { useState } from "react";
+import { useState, type FocusEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Temporal } from "@js-temporal/polyfill";
+import { Loading } from "../components/ui/loading";
 import { resources } from "../shared/i18n/resources";
-import { hostClient } from "../shared/network/host-client";
+import { viewCopy } from "../shared/i18n/view-copy";
+import {
+  hostClient,
+  HostRequestError,
+  type ScheduleDefinition,
+  type ScheduleNotifyCondition,
+  type ScheduleTrigger,
+  type ScheduleWeekday,
+} from "../shared/network/host-client";
 import {
   formatDateTime,
   getSystemTimeZone,
@@ -9,42 +19,129 @@ import {
 } from "../shared/time/format";
 import { useAppStore, type SchedulesSection } from "../stores/app-store";
 
+const triggerKinds = ["Once", "Daily", "Weekly", "Monthly", "Interval"] as const;
+const weekdays = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"] as const;
+const monthDays = Array.from({ length: 31 }, (_, index) => index + 1);
+const maxIntervalMinutes = 2_147_483_647;
+const minutesPerIntervalUnit = { minutes: 1, hours: 60, days: 24 * 60 };
+type IntervalUnit = keyof typeof minutesPerIntervalUnit;
+type TriggerDraft = {
+  kind: ScheduleTrigger["kind"];
+  time: string;
+  date: string;
+  weekdays: ScheduleWeekday[];
+  dayOfMonth: number;
+  intervalAmount: string;
+  intervalUnit: IntervalUnit;
+};
+const emptyTrigger: TriggerDraft = { kind: "Daily", time: "", date: "", weekdays: [], dayOfMonth: 1, intervalAmount: "", intervalUnit: "minutes" };
+
+function showPickerOnFocus({ currentTarget }: FocusEvent<HTMLInputElement>) {
+  if (navigator.userActivation?.isActive) {
+    currentTarget.showPicker?.();
+  }
+}
+
+function getIntervalUnit(minutes: number): IntervalUnit {
+  if (minutes % minutesPerIntervalUnit.days === 0) return "days";
+  return minutes % minutesPerIntervalUnit.hours === 0 ? "hours" : "minutes";
+}
+
+function toTriggerDraft(trigger: ScheduleTrigger, zone: string): TriggerDraft {
+  if (trigger.kind === "Interval") {
+    const start = Temporal.Instant.from(trigger.startAt).toZonedDateTimeISO(zone);
+    const intervalUnit = getIntervalUnit(trigger.intervalMinutes);
+    return {
+      ...emptyTrigger, kind: trigger.kind,
+      date: start.toPlainDate().toString(), time: start.toPlainTime().toString({ smallestUnit: "minute" }),
+      intervalAmount: String(trigger.intervalMinutes / minutesPerIntervalUnit[intervalUnit]),
+      intervalUnit,
+    };
+  }
+  return {
+    ...emptyTrigger, kind: trigger.kind, time: trigger.time.slice(0, 5),
+    date: trigger.kind === "Once" ? trigger.date : "",
+    weekdays: trigger.kind === "Weekly" ? trigger.weekdays : [],
+    dayOfMonth: trigger.kind === "Monthly" ? trigger.dayOfMonth : 1,
+  };
+}
+
 export function SchedulesView() {
   const queryClient = useQueryClient();
-  const { locale, schedulesSection, setSchedulesSection, showToast } = useAppStore();
+  const { locale, schedulesSection, setSchedulesSection, setActiveView, setSelectedTaskId, showToast } = useAppStore();
   const t = resources[locale];
+  const copy = viewCopy[locale];
+  const triggerCopy = t.schedules.trigger;
+  const triggerLabel = ({ trigger, timeZoneId }: ScheduleDefinition) => {
+    if (trigger.kind === "Interval") {
+      const minutes = trigger.intervalMinutes;
+      const unit = getIntervalUnit(minutes);
+      const formatInterval = { minutes: triggerCopy.everyMinutes, hours: triggerCopy.everyHours, days: triggerCopy.everyDays }[unit];
+      const interval = formatInterval(minutes / minutesPerIntervalUnit[unit]);
+      return `${interval} · ${formatDateTime(trigger.startAt, locale, timeZoneId)}`;
+    }
+    const day = trigger.kind === "Once" ? trigger.date
+      : trigger.kind === "Weekly" ? weekdays.filter((value) => trigger.weekdays.includes(value)).map((value) => triggerCopy.weekdays[value]).join(", ")
+      : trigger.kind === "Monthly" ? triggerCopy.monthDay(trigger.dayOfMonth) : "";
+    return [triggerCopy.types[trigger.kind], day, trigger.time.slice(0, 5)].filter(Boolean).join(" · ");
+  };
+  const statusLabel = (status: string) => status === "cancelled" ? t.schedules.runCancelled
+    : Object.hasOwn(copy.schedules.status, status) ? copy.schedules.status[status as keyof typeof copy.schedules.status] : status;
   const systemTimeZone = getSystemTimeZone();
   const timeZoneOptions = getTimeZoneOptions(t.schedules.systemTimeZone);
 
-  const [creating, setCreating] = useState(false);
+  const [form, setForm] = useState<ScheduleDefinition | "new" | null>(null);
   const [name, setName] = useState("");
-  const [cadence, setCadence] = useState("每天 09:00");
+  const [draft, setDraft] = useState(emptyTrigger);
   const [timeZoneId, setTimeZoneId] = useState(systemTimeZone);
-  const [agentId, setAgentId] = useState("peony");
+  const [agentId, setAgentId] = useState("peony-agent");
   const [folderId, setFolderId] = useState("");
   const [prompt, setPrompt] = useState("");
+  const [notifyOn, setNotifyOn] = useState<ScheduleNotifyCondition>("Never");
+  const [notificationChannelIds, setNotificationChannelIds] = useState<string[]>([]);
+  const [saving, setSaving] = useState(false);
 
   const schedulesQuery = useQuery({ queryKey: ["schedules"], queryFn: hostClient.listSchedules });
-  const runsQuery = useQuery({ queryKey: ["schedule-runs"], queryFn: hostClient.listScheduleRuns });
+  const channelsQuery = useQuery({ queryKey: ["channels"], queryFn: hostClient.listChannels });
+  const historyQuery = useQuery({
+    queryKey: ["schedule-runs"], queryFn: hostClient.listScheduleRuns,
+    enabled: schedulesSection === "history", refetchInterval: 2000,
+  });
+  const activeRunsQuery = useQuery({
+    queryKey: ["schedule-runs", "active"], queryFn: hostClient.listActiveScheduleRuns,
+    enabled: schedulesSection === "active", refetchInterval: 2000,
+  });
   const foldersQuery = useQuery({ queryKey: ["folders"], queryFn: hostClient.listFolders });
+  const channels = channelsQuery.data ?? [];
   const agentsQuery = useQuery({ queryKey: ["agents"], queryFn: hostClient.listAgents });
 
   const schedules = schedulesQuery.data ?? [];
+  const showActiveRuns = schedulesSection === "active";
+  const runsQuery = showActiveRuns ? activeRunsQuery : historyQuery;
   const runs = runsQuery.data ?? [];
   const folders = foldersQuery.data ?? [];
   const availableAgents = [
     ...(agentsQuery.data?.adapters ?? [])
       .filter((a) => a.availability.isAvailable)
-      .map((a) => ({ id: a.descriptor.id, name: a.descriptor.displayName })),
-    ...(agentsQuery.data?.userDefinedAgents ?? []).map((a) => ({ id: a.id, name: a.name })),
+      .map((a) => ({ id: a.descriptor.id === "peony" ? "peony-agent" : a.descriptor.id, name: a.descriptor.displayName })),
+    ...(agentsQuery.data?.userDefinedAgents ?? [])
+      .filter((a) => !(agentsQuery.data?.adapters ?? []).some((adapter) => adapter.availability.isAvailable && (adapter.descriptor.id === "peony" ? "peony-agent" : adapter.descriptor.id) === a.id))
+      .map((a) => ({ id: a.id, name: a.name })),
   ];
 
-  const filtered =
-    schedulesSection === "active"
-      ? schedules.filter((s) => s.enabled)
-      : schedulesSection === "paused"
-        ? schedules.filter((s) => !s.enabled)
-        : schedules;
+  const filtered = schedulesSection === "paused" ? schedules.filter((s) => !s.enabled) : schedules;
+
+  const openRunTask = async (taskId: string) => {
+    try {
+      await queryClient.fetchQuery({ queryKey: ["tasks", "detail", taskId], queryFn: () => hostClient.getTask(taskId), retry: false });
+      setSelectedTaskId(taskId);
+      setActiveView("home");
+    } catch (error) {
+      showToast(error instanceof HostRequestError && error.status === 404
+        ? t.schedules.missingRunTask
+        : error instanceof Error ? error.message : String(error));
+    }
+  };
 
   const navItems: Array<{ id: SchedulesSection; label: string }> = [
     { id: "all", label: t.schedules.navAll },
@@ -53,46 +150,106 @@ export function SchedulesView() {
     { id: "history", label: t.schedules.navHistory },
   ];
 
+  const openForm = (schedule?: ScheduleDefinition) => {
+    const zone = schedule?.timeZoneId || systemTimeZone;
+    setName(schedule?.name ?? "");
+    setDraft(schedule ? toTriggerDraft(schedule.trigger, zone) : emptyTrigger);
+    setTimeZoneId(zone);
+    setAgentId(schedule?.agentId ?? "peony-agent");
+    setFolderId(schedule?.folderId ?? "");
+    setNotifyOn(schedule?.notifyOn ?? "Never");
+    setNotificationChannelIds(schedule?.notificationChannelIds ?? []);
+    setPrompt(schedule?.prompt ?? "");
+    setForm(schedule ?? "new");
+  };
+
   const handleAddScheduleFolder = async () => {
     try {
       const picked = window.peonyai?.selectDirectory
         ? await window.peonyai.selectDirectory()
-        : window.prompt("请输入本地文件夹绝对路径")?.trim() || null;
+        : window.prompt(copy.common.folderPath)?.trim() || null;
       if (!picked) return;
       const added = await hostClient.addFolder(picked);
       await queryClient.invalidateQueries({ queryKey: ["folders"] });
       setFolderId(added.id);
-      showToast(`已绑定并选中文件夹：${added.name}`);
+      showToast(copy.schedules.folderAdded(added.name));
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err));
     }
   };
 
   const handleSave = async () => {
+    if (!form || saving) return;
     const targetFolderId = folderId || folders[0]?.id;
     if (!name.trim() || !prompt.trim() || !targetFolderId) {
-      showToast("请填写任务名称、执行内容并确保已绑定至少一个文件夹");
+      showToast(copy.schedules.required);
       return;
     }
+    if (!draft.time) {
+      showToast(triggerCopy.timeRequired);
+      return;
+    }
+    if ((draft.kind === "Once" || draft.kind === "Interval") && !draft.date) {
+      showToast(triggerCopy.dateRequired);
+      return;
+    }
+    if (draft.kind === "Weekly" && draft.weekdays.length === 0) {
+      showToast(triggerCopy.weekdaysRequired);
+      return;
+    }
+    const original = form === "new" ? null : schedules.find((schedule) => schedule.id === form.id) ?? form;
+    const zone = timeZoneId || systemTimeZone;
+    const time = `${draft.time}:00`;
+    let trigger: ScheduleTrigger;
+    switch (draft.kind) {
+      case "Once": trigger = { kind: draft.kind, date: draft.date, time }; break;
+      case "Weekly": trigger = { kind: draft.kind, weekdays: draft.weekdays, time }; break;
+      case "Monthly": trigger = { kind: draft.kind, dayOfMonth: draft.dayOfMonth, time }; break;
+      case "Daily": trigger = { kind: draft.kind, time }; break;
+      case "Interval": {
+        const amount = Number(draft.intervalAmount);
+        const intervalMinutes = amount * minutesPerIntervalUnit[draft.intervalUnit];
+        if (!Number.isInteger(amount) || amount < 1 || intervalMinutes > maxIntervalMinutes) {
+          showToast(triggerCopy.intervalRequired);
+          return;
+        }
+        try {
+          const wallTime = Temporal.PlainDateTime.from(`${draft.date}T${time}`);
+          const start = wallTime.toZonedDateTime(zone, { disambiguation: "earlier" });
+          if (!start.toPlainDateTime().equals(wallTime)) {
+            showToast(triggerCopy.invalidStart);
+            return;
+          }
+          trigger = { kind: draft.kind, startAt: start.toInstant().toString(), intervalMinutes };
+        } catch {
+          showToast(triggerCopy.invalidStart);
+          return;
+        }
+        break;
+      }
+    }
+    setSaving(true);
     try {
       await hostClient.saveSchedule({
-        id: "",
+        id: original?.id ?? "",
         name: name.trim(),
-        cadence,
+        trigger,
         agentId,
         folderId: targetFolderId,
         prompt: prompt.trim(),
-        enabled: true,
-        lastRunSummary: null,
-        timeZoneId: timeZoneId || systemTimeZone,
+        notifyOn,
+        notificationChannelIds: notifyOn === "Never" ? [] : notificationChannelIds,
+        enabled: original?.enabled ?? true,
+        lastRunSummary: original?.lastRunSummary ?? null,
+        timeZoneId: zone,
       });
-      setName("");
-      setPrompt("");
-      setCreating(false);
+      setForm(null);
       await queryClient.invalidateQueries({ queryKey: ["schedules"] });
-      showToast("已保存定时任务");
+      showToast(copy.schedules.saved);
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -110,7 +267,7 @@ export function SchedulesView() {
               type="button"
               onClick={() => {
                 setSchedulesSection(item.id);
-                setCreating(false);
+                setForm(null);
               }}
             >
               {item.label}
@@ -121,28 +278,41 @@ export function SchedulesView() {
 
       <div className="page-scroll">
         <div className="page-container">
-          {schedulesSection === "history" ? (
+          {showActiveRuns || schedulesSection === "history" ? (
             <>
               <div className="page-section-head">
                 <div>
-                  <h2>{t.schedules.navHistory}</h2>
-                  <p>查看最近定时任务的触发时间与执行结果摘要</p>
+                  <h2>{showActiveRuns ? t.schedules.navActive : t.schedules.navHistory}</h2>
+                  {!showActiveRuns && <p>{copy.schedules.historyDescription}</p>}
                 </div>
               </div>
-              {runs.length === 0 ? (
-                <div className="empty-drawer">暂无执行记录</div>
+              {runsQuery.isPending ? (
+                <Loading label={t.schedules.runListLoading} />
+              ) : runsQuery.isError && runs.length === 0 ? (
+                <div className="empty-drawer" role="alert">{t.schedules.runListFailed}</div>
+              ) : runs.length === 0 ? (
+                <div className="empty-drawer">{showActiveRuns ? t.schedules.emptyActiveRuns : copy.schedules.emptyHistory}</div>
               ) : (
-                runs.map((run) => (
-                  <div key={run.id} className="pref-row">
-                    <div>
-                      <h4>{run.scheduleId}</h4>
-                      <p>
-                        {formatDateTime(run.executedAt, locale)} · {run.summary}
-                      </p>
+                runs.map((run) => {
+                  const schedule = schedules.find((item) => item.id === run.scheduleId);
+                  const taskId = run.taskId;
+                  return (
+                    <div key={run.id} className="pref-row">
+                      <div>
+                        <h4>{schedule?.name ?? run.scheduleId}</h4>
+                        <p>{formatDateTime(run.executedAt, locale, schedule?.timeZoneId)}{run.summary && ` · ${run.summary}`}</p>
+                      </div>
+                      <div className="row-actions">
+                        <span className={`badge ${run.status === "failed" || run.status === "cancelled" ? "badge-restored" : "badge-added"}`}>{statusLabel(run.status)}</span>
+                        {taskId && (
+                          <button className="btn-secondary" type="button" onClick={() => void openRunTask(taskId)}>
+                            {t.schedules.openRunTask}
+                          </button>
+                        )}
+                      </div>
                     </div>
-                    <span className="badge badge-added">{run.status}</span>
-                  </div>
-                ))
+                  );
+                })
               )}
             </>
           ) : (
@@ -150,67 +320,43 @@ export function SchedulesView() {
               <div className="page-section-head">
                 <div>
                   <h2>{navItems.find((i) => i.id === schedulesSection)?.label}</h2>
-                  <p>按日、工作日、周或月自动执行重复工作并保留执行记录</p>
+                  <p>{copy.schedules.description}</p>
                 </div>
-                {!creating && (
-                  <button className="btn-primary" type="button" onClick={() => setCreating(true)}>
+                {!form && (
+                  <button className="btn-primary" type="button" disabled={saving} onClick={() => openForm()}>
                     {t.schedules.addSchedule}
                   </button>
                 )}
               </div>
 
-              {creating && (
+              {form && (
                 <div className="studio-group">
                   <div className="section-bar">
-                    <h3 className="studio-group-title">新建定时任务</h3>
-                    <button className="btn-secondary" type="button" onClick={() => setCreating(false)}>
+                    <h3 className="studio-group-title">{form === "new" ? t.schedules.createTitle : t.schedules.editTitle}</h3>
+                    <button className="btn-secondary" type="button" disabled={saving} onClick={() => setForm(null)}>
                       {t.common.cancel}
                     </button>
                   </div>
-                  <div className="form-grid">
+                  <div className="form-grid schedule-form">
                     <div className="form-field">
-                      <label>任务名称</label>
+                      <label htmlFor="schedule-name">{copy.schedules.name}</label>
                       <input
+                        id="schedule-name"
                         className="form-input"
                         value={name}
-                        placeholder="例如：每周五整理团队周报"
+                        placeholder={copy.schedules.namePlaceholder}
                         onChange={(e) => setName(e.target.value)}
                       />
                     </div>
                     <div className="form-field">
-                      <label>执行频率</label>
+                      <label htmlFor="schedule-agent">{copy.schedules.agent}</label>
                       <select
-                        className="form-select"
-                        value={cadence}
-                        onChange={(e) => setCadence(e.target.value)}
-                      >
-                        <option value="每天 09:00">每天 09:00</option>
-                        <option value="每个工作日 09:30">每个工作日 09:30</option>
-                        <option value="每周五 17:30">每周五 17:30</option>
-                        <option value="每月 1 日 10:00">每月 1 日 10:00</option>
-                      </select>
-                    </div>
-                    <div className="form-field">
-                      <label>{t.schedules.timeZoneLabel}</label>
-                      <select
-                        className="form-select"
-                        value={timeZoneId}
-                        onChange={(e) => setTimeZoneId(e.target.value)}
-                      >
-                        {timeZoneOptions.map((tz) => (
-                          <option key={tz.id} value={tz.id}>
-                            {tz.label}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                    <div className="form-field">
-                      <label>使用的智能体</label>
-                      <select
+                        id="schedule-agent"
                         className="form-select"
                         value={agentId}
                         onChange={(e) => setAgentId(e.target.value)}
                       >
+                        {!availableAgents.some((agent) => agent.id === agentId) && <option value={agentId}>{agentId}</option>}
                         {availableAgents.map((a) => (
                           <option key={a.id} value={a.id}>
                             {a.name}
@@ -218,15 +364,17 @@ export function SchedulesView() {
                         ))}
                       </select>
                     </div>
-                    <div className="form-field">
-                      <label>目标文件夹</label>
+                    <div className="form-field schedule-field-wide">
+                      <label htmlFor="schedule-folder">{copy.schedules.folder}</label>
                       <div className="path-add-bar">
                         <select
+                          id="schedule-folder"
                           className="form-select"
                           value={folderId || folders[0]?.id || ""}
                           onChange={(e) => setFolderId(e.target.value)}
                         >
-                          {folders.length === 0 && <option value="">尚未绑定文件夹</option>}
+                          {folderId && !folders.some((folder) => folder.id === folderId) && <option value={folderId}>{folderId}</option>}
+                          {!folderId && folders.length === 0 && <option value="">{copy.schedules.noFolder}</option>}
                           {folders.map((f) => (
                             <option key={f.id} value={f.id}>
                               {f.name}
@@ -238,23 +386,167 @@ export function SchedulesView() {
                           type="button"
                           onClick={() => void handleAddScheduleFolder()}
                         >
-                          选择目录
+                          {copy.common.chooseDirectory}
                         </button>
                       </div>
                     </div>
-                  </div>
-                  <div className="form-field">
-                    <label>到点自动执行的内容</label>
-                    <textarea
-                      className="form-textarea"
-                      value={prompt}
-                      placeholder="描述定时触发时要智能体完成的工作……"
-                      onChange={(e) => setPrompt(e.target.value)}
-                    />
+                    <div className="form-field schedule-field-wide">
+                      <label htmlFor="schedule-prompt">{copy.schedules.prompt}</label>
+                      <textarea
+                        id="schedule-prompt"
+                        className="form-textarea"
+                        value={prompt}
+                        placeholder={copy.schedules.promptPlaceholder}
+                        onChange={(e) => setPrompt(e.target.value)}
+                      />
+                    </div>
+                    <div className="form-field">
+                      <label htmlFor="schedule-trigger">{triggerCopy.repeatLabel}</label>
+                      <select
+                        id="schedule-trigger"
+                        className="form-select"
+                        value={draft.kind}
+                        onChange={(e) => setDraft({ ...draft, kind: e.target.value as ScheduleTrigger["kind"] })}
+                      >
+                        {triggerKinds.map((kind) => <option key={kind} value={kind}>{triggerCopy.types[kind]}</option>)}
+                      </select>
+                    </div>
+                    <div className="form-field">
+                      <label htmlFor="schedule-time-zone">{t.schedules.timeZoneLabel}</label>
+                      <select
+                        id="schedule-time-zone"
+                        className="form-select"
+                        value={timeZoneId}
+                        onChange={(e) => setTimeZoneId(e.target.value)}
+                      >
+                        {!timeZoneOptions.some((zone) => zone.id === timeZoneId) && <option value={timeZoneId}>{timeZoneId}</option>}
+                        {timeZoneOptions.map((tz) => (
+                          <option key={tz.id} value={tz.id}>
+                            {tz.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    {draft.kind === "Weekly" && (
+                      <fieldset className="schedule-weekdays">
+                        <legend>{triggerCopy.weekdaysLabel}</legend>
+                        <div className="schedule-weekday-options">
+                          {weekdays.map((day) => (
+                            <label key={day}>
+                              <input
+                                type="checkbox"
+                                checked={draft.weekdays.includes(day)}
+                                onChange={(e) => setDraft({ ...draft, weekdays: e.target.checked ? [...draft.weekdays, day] : draft.weekdays.filter((value) => value !== day) })}
+                              />
+                              {triggerCopy.weekdays[day]}
+                            </label>
+                          ))}
+                        </div>
+                      </fieldset>
+                    )}
+                    {draft.kind === "Monthly" && (
+                      <div className="form-field">
+                        <label htmlFor="schedule-day">{triggerCopy.monthDayLabel}</label>
+                        <select
+                          id="schedule-day"
+                          className="form-select"
+                          value={draft.dayOfMonth}
+                          onChange={(e) => setDraft({ ...draft, dayOfMonth: Number(e.target.value) })}
+                        >
+                          {monthDays.map((day) => (
+                            <option key={day} value={day}>{triggerCopy.monthDay(day)}</option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+                    {(draft.kind === "Once" || draft.kind === "Interval") && (
+                      <div className="form-field">
+                        <label htmlFor="schedule-date">{draft.kind === "Interval" ? triggerCopy.startDateLabel : triggerCopy.dateLabel}</label>
+                        <input id="schedule-date" className="form-input" type="date" required value={draft.date}
+                          onFocus={showPickerOnFocus} onChange={(e) => setDraft({ ...draft, date: e.target.value })} />
+                      </div>
+                    )}
+                    <div className="form-field">
+                      <label htmlFor="schedule-time">{draft.kind === "Interval" ? triggerCopy.startTimeLabel : triggerCopy.timeLabel}</label>
+                      <input
+                        id="schedule-time"
+                        className="form-input"
+                        type="time"
+                        required
+                        value={draft.time}
+                        onFocus={showPickerOnFocus}
+                        onChange={(e) => setDraft({ ...draft, time: e.target.value })}
+                      />
+                    </div>
+                    {draft.kind === "Interval" && (
+                      <>
+                        <div className="form-field">
+                          <label htmlFor="schedule-interval">{triggerCopy.intervalLabel}</label>
+                          <input id="schedule-interval" className="form-input" type="number" min={1} step={1} required
+                            max={Math.floor(maxIntervalMinutes / minutesPerIntervalUnit[draft.intervalUnit])}
+                            value={draft.intervalAmount} onChange={(e) => setDraft({ ...draft, intervalAmount: e.target.value })} />
+                        </div>
+                        <div className="form-field">
+                          <label htmlFor="schedule-interval-unit">{triggerCopy.unitLabel}</label>
+                          <select id="schedule-interval-unit" className="form-select" value={draft.intervalUnit}
+                            onChange={(e) => setDraft({ ...draft, intervalUnit: e.target.value as IntervalUnit })}>
+                            <option value="minutes">{triggerCopy.minutes}</option>
+                            <option value="hours">{triggerCopy.hours}</option>
+                            <option value="days">{triggerCopy.days}</option>
+                    <div className="form-field">
+                      <label htmlFor="schedule-notify-on">
+                        {locale === "zh-CN" ? "执行结果推送" : "Result notifications"}
+                      </label>
+                      <select
+                        id="schedule-notify-on"
+                        className="form-select"
+                        value={notifyOn}
+                        onChange={(e) => setNotifyOn(e.target.value as ScheduleNotifyCondition)}
+                      >
+                        <option value="Never">{locale === "zh-CN" ? "不推送" : "Never"}</option>
+                        <option value="OnFailure">{locale === "zh-CN" ? "仅失败时推送" : "Only on failure"}</option>
+                        <option value="OnSuccess">{locale === "zh-CN" ? "仅成功时推送" : "Only on success"}</option>
+                        <option value="Always">{locale === "zh-CN" ? "每次执行都推送" : "Always"}</option>
+                      </select>
+                    </div>
+                    {notifyOn !== "Never" && (
+                      <fieldset className="schedule-weekdays">
+                        <legend>{locale === "zh-CN" ? "目标消息通道" : "Notification channels"}</legend>
+                        {channels.length === 0 ? (
+                          <small className="form-help">
+                            {locale === "zh-CN"
+                              ? "尚未配置消息通道，请先在「技能和工具 → 消息通道」添加 Slack 等通道。"
+                              : "No messaging channels configured yet. Add one under Skills & Tools → Channels."}
+                          </small>
+                        ) : (
+                          <div className="schedule-weekday-options">
+                            {channels.map((ch) => (
+                              <label key={ch.config.id}>
+                                <input
+                                  type="checkbox"
+                                  checked={notificationChannelIds.includes(ch.config.id)}
+                                  onChange={(e) =>
+                                    setNotificationChannelIds(
+                                      e.target.checked
+                                        ? [...notificationChannelIds, ch.config.id]
+                                        : notificationChannelIds.filter((id) => id !== ch.config.id),
+                                    )
+                                  }
+                                />
+                                {ch.config.name}
+                              </label>
+                            ))}
+                          </div>
+                        )}
+                      </fieldset>
+                    )}
+                          </select>
+                        </div>
+                      </>
+                    )}
                   </div>
                   <div className="profile-actions">
-                    <span className="profile-hint">定时计划将保存在本地 SQLite</span>
-                    <button className="btn-primary" type="button" onClick={() => void handleSave()}>
+                    <button className="btn-primary ms-auto" type="button" disabled={saving} onClick={() => void handleSave()}>
                       {t.common.save}
                     </button>
                   </div>
@@ -262,7 +554,7 @@ export function SchedulesView() {
               )}
 
               {filtered.length === 0 ? (
-                <div className="empty-drawer">当前分类下还没有定时任务</div>
+                <div className="empty-drawer">{copy.schedules.empty}</div>
               ) : (
                 filtered.map((sch) => {
                   const folder = folders.find((f) => f.id === sch.folderId);
@@ -272,13 +564,16 @@ export function SchedulesView() {
                         <div className="schedule-title-row">
                           <h4>{sch.name}</h4>
                           <span className={`badge ${sch.enabled ? "badge-added" : "badge-restored"}`}>
-                            {sch.cadence}
+                            {triggerLabel(sch)}
                           </span>
                           <span className="mini-pill">{sch.timeZoneId || systemTimeZone}</span>
                           <span className="mini-pill">{sch.agentId}</span>
                           {folder && <span className="mini-pill">{folder.name}</span>}
                         </div>
                         <div className="row-actions">
+                          <button className="btn-secondary" type="button" disabled={saving} onClick={() => openForm(sch)}>
+                            {t.schedules.editSchedule}
+                          </button>
                           <button
                             className="btn-secondary"
                             type="button"
@@ -287,7 +582,7 @@ export function SchedulesView() {
                                 const run = await hostClient.runScheduleNow(sch.id);
                                 await queryClient.invalidateQueries({ queryKey: ["schedules"] });
                                 await queryClient.invalidateQueries({ queryKey: ["schedule-runs"] });
-                                showToast(`${sch.name}：${run.status}`);
+                                showToast(`${sch.name}: ${statusLabel(run.status)}`);
                               } catch (err) {
                                 showToast(err instanceof Error ? err.message : String(err));
                               }
@@ -311,7 +606,7 @@ export function SchedulesView() {
                             onClick={async () => {
                               await hostClient.deleteSchedule(sch.id);
                               await queryClient.invalidateQueries({ queryKey: ["schedules"] });
-                              showToast(`已删除：${sch.name}`);
+                              showToast(copy.schedules.deleted(sch.name));
                             }}
                           >
                             {t.common.delete}
@@ -320,8 +615,8 @@ export function SchedulesView() {
                       </div>
                       <p className="schedule-prompt">{sch.prompt}</p>
                       <div className="schedule-meta">
-                        <span>上次运行：{sch.lastRunSummary ?? "尚未运行"}</span>
-                        <span>{sch.enabled ? "已开启" : t.schedules.paused}</span>
+                        <span>{copy.schedules.lastRun(sch.lastRunSummary ?? copy.schedules.neverRun)}</span>
+                        <span>{sch.enabled ? t.common.enabled : t.schedules.paused}</span>
                       </div>
                     </article>
                   );

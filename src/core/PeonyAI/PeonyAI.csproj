@@ -9,21 +9,22 @@
     <PackageReference Include="Azure.AI.OpenAI" />
     <PackageReference Include="Azure.Identity" />
     <PackageReference Include="Anthropic" />
+    <PackageReference Include="Google.GenAI" />
     <PackageReference Include="Microsoft.Agents.AI" />
     <PackageReference Include="Microsoft.Agents.AI.Harness" />
-    <PackageReference Include="Microsoft.Data.Sqlite" />
-    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" PrivateAssets="all" />
-    <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" />
-    <PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" />
-    <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" />
     <PackageReference Include="Microsoft.Extensions.AI" />
     <PackageReference Include="Microsoft.Extensions.AI.OpenAI" />
     <PackageReference Include="Microsoft.Extensions.Http" />
-    <ProjectReference Include="..\PeonyAI.Abstractions\PeonyAI.Abstractions.csproj" />
+    <PackageReference Include="ModelContextProtocol" />
+    <ProjectReference Include="../PeonyAI.Abstractions/PeonyAI.Abstractions.csproj" />
+    <ProjectReference Include="../../providers/persistence/PeonyAI.Persistence.EntityFrameworkCore.Sqlite/PeonyAI.Persistence.EntityFrameworkCore.Sqlite.csproj" PrivateAssets="compile" />
+    <ProjectReference Include="../../providers/persistence/PeonyAI.Persistence.EntityFrameworkCore.SqlServer/PeonyAI.Persistence.EntityFrameworkCore.SqlServer.csproj" PrivateAssets="compile" />
+    <ProjectReference Include="../../providers/persistence/PeonyAI.Persistence.EntityFrameworkCore.PostgreSql/PeonyAI.Persistence.EntityFrameworkCore.PostgreSql.csproj" PrivateAssets="compile" />
   </ItemGroup>
 
   <ItemGroup>
-    <Compile Remove="Program.cs;Controllers\**\*.cs;Endpoints\**\*.cs;Models\AnthropicMessagesBridge.cs" />
+    <Compile Remove="Program.cs;Controllers/**/*.cs;Endpoints/**/*.cs;Models/AnthropicMessagesBridge.cs" />
+    <InternalsVisibleTo Include="PeonyAI.Tests" />
   </ItemGroup>
 
 </Project>

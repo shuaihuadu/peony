@@ -44,8 +44,19 @@ public sealed class AntigravityRuntimeInstallerStrategy(
             args = ["-c", displayCommand];
         }
 
+        string? existingBinary = this.ResolveExistingBinary(descriptor.ExecutableName);
+        string? backupBinary = null;
+
         try
         {
+            // 官方安装脚本在检测到已有 agy 二进制时会直接退出 0 而不覆盖，
+            // 因此升级前先将旧文件临时移到备份位置，安装失败时再自动还原。
+            if (!string.IsNullOrWhiteSpace(existingBinary) && File.Exists(existingBinary))
+            {
+                backupBinary = $"{existingBinary}.peony-backup-{Guid.CreateVersion7():N}";
+                File.Move(existingBinary, backupBinary);
+            }
+
             ProcessExecutionResult exec = await processRunner.RunAsync(
                 command,
                 args,
@@ -56,6 +67,7 @@ public sealed class AntigravityRuntimeInstallerStrategy(
 
             if (exec.TimedOut)
             {
+                RestoreBackupIfNeeded(existingBinary, backupBinary);
                 return (new IntegratedAgentInstallResult(false, descriptor.AgentId, "安装超时（超过 3 分钟），请检查网络连接或手动运行安装命令。", displayCommand), null);
             }
 
@@ -64,17 +76,102 @@ public sealed class AntigravityRuntimeInstallerStrategy(
                 new[] { exec.StandardOutput.Trim(), exec.StandardError.Trim() }.Where(static s => !string.IsNullOrWhiteSpace(s)));
             string tail = combined.Length > 600 ? combined[^600..] : combined;
 
-            if (exec.ExitCode == 0)
+            string? installedBinary = this.ResolveExistingBinary(descriptor.ExecutableName) ?? existingBinary;
+            bool binaryPresent = !string.IsNullOrWhiteSpace(installedBinary) && File.Exists(installedBinary);
+
+            if (exec.ExitCode == 0 && (backupBinary is null || binaryPresent))
             {
-                return (new IntegratedAgentInstallResult(true, descriptor.AgentId, "已安装或更新 Google Antigravity CLI（agy）。", displayCommand, tail), null);
+                TryDeleteFile(backupBinary);
+                return (
+                    new IntegratedAgentInstallResult(true, descriptor.AgentId, "已安装或更新 Google Antigravity CLI（agy）。", displayCommand, tail),
+                    binaryPresent ? installedBinary : null);
             }
 
-            string reason = string.IsNullOrWhiteSpace(tail) ? $"安装脚本退出码为 {exec.ExitCode}。" : tail;
+            RestoreBackupIfNeeded(existingBinary, backupBinary);
+            string reason = exec.ExitCode == 0
+                ? "安装脚本已结束，但未找到新的 agy 可执行文件，已恢复原有版本。"
+                : string.IsNullOrWhiteSpace(tail) ? $"安装脚本退出码为 {exec.ExitCode}。" : tail;
             return (new IntegratedAgentInstallResult(false, descriptor.AgentId, $"安装失败：{reason}", displayCommand, tail), null);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (OperationCanceledException)
         {
+            RestoreBackupIfNeeded(existingBinary, backupBinary);
+            throw;
+        }
+        catch (Exception ex)
+        {
+            RestoreBackupIfNeeded(existingBinary, backupBinary);
             return (new IntegratedAgentInstallResult(false, descriptor.AgentId, $"无法执行官方安装脚本：{ex.Message}", displayCommand), null);
+        }
+    }
+
+    private string? ResolveExistingBinary(string? executableName)
+    {
+        string name = string.IsNullOrWhiteSpace(executableName) ? "agy" : executableName;
+        string resolved = processRunner.ExecutableLocator.Resolve(name);
+        if (Path.IsPathRooted(resolved) && File.Exists(resolved))
+        {
+            return resolved;
+        }
+
+        if (!OperatingSystem.IsWindows())
+        {
+            string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            if (!string.IsNullOrWhiteSpace(home))
+            {
+                string defaultPath = Path.Combine(home, ".local", "bin", name);
+                if (File.Exists(defaultPath))
+                {
+                    return defaultPath;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    private static void RestoreBackupIfNeeded(string? targetPath, string? backupPath)
+    {
+        if (string.IsNullOrWhiteSpace(targetPath) || string.IsNullOrWhiteSpace(backupPath) || !File.Exists(backupPath))
+        {
+            return;
+        }
+
+        try
+        {
+            if (File.Exists(targetPath))
+            {
+                File.Delete(backupPath);
+            }
+            else
+            {
+                File.Move(backupPath, targetPath);
+            }
+        }
+        catch (IOException)
+        {
+        }
+        catch (UnauthorizedAccessException)
+        {
+        }
+    }
+
+    private static void TryDeleteFile(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
+        {
+            return;
+        }
+
+        try
+        {
+            File.Delete(path);
+        }
+        catch (IOException)
+        {
+        }
+        catch (UnauthorizedAccessException)
+        {
         }
     }
 

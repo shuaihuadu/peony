@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <data name="task.prompt_required.title" xml:space="preserve"><value>Missing prompt</value></data>
+  <data name="task.prompt_required.detail" xml:space="preserve"><value>Prompt is required.</value></data>
+  <data name="task.reply_unavailable.title" xml:space="preserve"><value>Can't regenerate the reply</value></data>
+  <data name="task.workspace_required.title" xml:space="preserve"><value>Choose a folder</value></data>
+  <data name="task.workspace_required.detail" xml:space="preserve"><value>Without a folder, only Peony and built-in custom agents can chat, without file attachments or automatic actions.</value></data>
+  <data name="task.workspace_fixed.title" xml:space="preserve"><value>Folder cannot be changed</value></data>
+  <data name="task.workspace_fixed.detail" xml:space="preserve"><value>This agent keeps the folder selected when the task was started.</value></data>
+  <data name="task.workspace_changed.title" xml:space="preserve"><value>Folder selection changed</value></data>
+  <data name="task.workspace_changed.detail" xml:space="preserve"><value>Check the selected folder and send your message again.</value></data>
+  <data name="task.invalid_title.title" xml:space="preserve"><value>Invalid conversation name</value></data>
+  <data name="task.invalid_title.detail" xml:space="preserve"><value>Enter a conversation name between 1 and 120 characters.</value></data>
+  <data name="task.delete_unavailable.title" xml:space="preserve"><value>Can't delete the conversation yet</value></data>
+  <data name="task.delete_unavailable.detail" xml:space="preserve"><value>Stop the active run and wait for it to finish before deleting.</value></data>
+  <data name="task.reply_unavailable.detail" xml:space="preserve"><value>Choose the latest reply in a supported task and wait for any active run to finish.</value></data>
+  <data name="task.invalid_reply_feedback.title" xml:space="preserve"><value>Invalid reply feedback</value></data>
+  <data name="task.invalid_reply_feedback.detail" xml:space="preserve"><value>Choose like, dislike, or clear the feedback.</value></data>
+  <data name="agent.name_required.title" xml:space="preserve"><value>Missing agent name</value></data>
+  <data name="agent.name_required.detail" xml:space="preserve"><value>Enter a name for the agent.</value></data>
+  <data name="agent.executable_unsupported.title" xml:space="preserve"><value>Custom path not supported</value></data>
+  <data name="agent.executable_unsupported.detail" xml:space="preserve"><value>This agent does not use an external CLI executable.</value></data>
+  <data name="agent.executable_not_found.title" xml:space="preserve"><value>Executable not found</value></data>
+  <data name="agent.executable_not_found.detail" xml:space="preserve"><value>Choose an existing local CLI executable file.</value></data>
+  <data name="folder.path_required.title" xml:space="preserve"><value>Missing folder path</value></data>
+  <data name="folder.path_required.detail" xml:space="preserve"><value>Select a folder or enter its path.</value></data>
+  <data name="folder.directory_not_found.title" xml:space="preserve"><value>Directory does not exist</value></data>
+  <data name="folder.directory_not_found.detail" xml:space="preserve"><value>Select an existing directory.</value></data>
+  <data name="folder.not_found.title" xml:space="preserve"><value>Workspace folder not found</value></data>
+  <data name="folder.not_found.detail" xml:space="preserve"><value>The workspace folder associated with the task could not be found.</value></data>
+  <data name="skill.path_required.title" xml:space="preserve"><value>Missing skill path</value></data>
+  <data name="skill.path_required.detail" xml:space="preserve"><value>Enter a skill path.</value></data>
+  <data name="model.unsupported_provider.title" xml:space="preserve"><value>Unsupported model configuration</value></data>
+  <data name="model.unsupported_provider.detail" xml:space="preserve"><value>Select a supported model provider and authentication method.</value></data>
+  <data name="model.entra_requires_azure_openai.title" xml:space="preserve"><value>Entra authentication is not supported for this provider</value></data>
+  <data name="model.entra_requires_azure_openai.detail" xml:space="preserve"><value>Only Azure OpenAI supports Entra authentication. Change providers or use an API key.</value></data>
+  <data name="model.invalid_azure_endpoint.title" xml:space="preserve"><value>Invalid Azure OpenAI endpoint</value></data>
+  <data name="model.invalid_azure_endpoint.detail" xml:space="preserve"><value>Enter the Azure OpenAI resource URL using HTTPS, without a path, query, fragment, or credentials.</value></data>
+  <data name="model.deployment_required.title" xml:space="preserve"><value>Missing deployment name</value></data>
+  <data name="model.deployment_required.detail" xml:space="preserve"><value>Enter the Azure OpenAI deployment name.</value></data>
+  <data name="model.invalid_client_identity.title" xml:space="preserve"><value>Invalid client identity</value></data>
+  <data name="model.invalid_client_identity.detail" xml:space="preserve"><value>Enter valid tenant and client IDs to use client secret authentication.</value></data>
+  <data name="model.invalid_tenant_id.title" xml:space="preserve"><value>Invalid tenant ID</value></data>
+  <data name="model.invalid_tenant_id.detail" xml:space="preserve"><value>For Azure CLI authentication, leave the tenant ID blank or enter a valid GUID.</value></data>
+  <data name="model.invalid_subscription_id.title" xml:space="preserve"><value>Invalid subscription ID</value></data>
+  <data name="model.invalid_subscription_id.detail" xml:space="preserve"><value>A subscription ID is only available for Azure CLI authentication and must be a valid GUID.</value></data>
+  <data name="schedule.unsupported_time_zone.title" xml:space="preserve"><value>Unsupported time zone</value></data>
+  <data name="schedule.unsupported_time_zone.detail" xml:space="preserve"><value>Select a supported time zone or leave it blank to use your local time zone.</value></data>
+  <data name="schedule.invalid_trigger.title" xml:space="preserve"><value>Invalid schedule trigger</value></data>
+  <data name="schedule.invalid_trigger.detail" xml:space="preserve"><value>Check the recurrence, date, time, or interval.</value></data>
+  <data name="channel.invalid_configuration.title" xml:space="preserve"><value>Invalid channel configuration</value></data>
+  <data name="channel.invalid_configuration.detail" xml:space="preserve"><value>Enter a channel name and select an installed messaging channel provider.</value></data>
+  <data name="common.internal_error.title" xml:space="preserve"><value>Internal error</value></data>
+  <data name="common.internal_error.detail" xml:space="preserve"><value>An unexpected error occurred while processing the request.</value></data>
+  <data name="fallback.invalid_request.title" xml:space="preserve"><value>Invalid request</value></data>
+  <data name="fallback.invalid_request.detail" xml:space="preserve"><value>Check the request and try again.</value></data>
+  <data name="fallback.not_found.title" xml:space="preserve"><value>Resource not found</value></data>
+  <data name="fallback.not_found.detail" xml:space="preserve"><value>The requested resource could not be found.</value></data>
+  <data name="api.unsupported_version.title" xml:space="preserve"><value>Unsupported API version</value></data>
+  <data name="api.unsupported_version.detail" xml:space="preserve"><value>Use a supported version or omit the api-version header.</value></data>
+  <data name="request.unsupported_media_type.title" xml:space="preserve"><value>Unsupported media type</value></data>
+  <data name="request.unsupported_media_type.detail" xml:space="preserve"><value>Check the Content-Type header and try again.</value></data>
+</root>

@@ -37,8 +37,8 @@ src/
 
 详细文档：
 - [需求说明](docs/01-requirements/requirements.md)
-- [架构设计](docs/03-architecture/architecture.md)
-- [详细设计](docs/04-detailed-design/detailed-design.md)
+- [架构设计](docs/02-architecture/architecture.md)
+- [详细设计](docs/03-detailed-design/detailed-design.md)
 - [交互原型说明](prototypes/peonyai-workbench/README.md)
 
 ## 技术栈
@@ -56,8 +56,8 @@ src/
 本机需安装 [.NET 11 SDK](global.json) 与 Node.js（含 npm），克隆后直接构建：
 
 ```bash
-git clone https://github.com/shuaihuadu/peonyai.git
-cd peonyai
+git clone https://github.com/shuaihuadu/peony.git
+cd peony
 
 # 构建 .NET 11 本地宿主
 dotnet build PeonyAI.slnx

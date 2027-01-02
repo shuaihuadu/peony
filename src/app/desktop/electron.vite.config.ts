@@ -1,13 +1,10 @@
 import { defineConfig, externalizeDepsPlugin } from "electron-vite";
 import react from "@vitejs/plugin-react";
+import tailwindcss from "@tailwindcss/vite";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 const projectRoot = fileURLToPath(new URL(".", import.meta.url));
-const desktopPort = Number.parseInt(
-    process.env.PEONYAI_DESKTOP_PORT ?? "6888",
-    10,
-);
 const commit =
     process.env.PEONYAI_COMMIT_SHA ??
     execFileSync("git", ["rev-parse", "HEAD"], {
@@ -50,10 +47,10 @@ export default defineConfig({
     },
     renderer: {
         root: projectRoot,
-        plugins: [react()],
+        plugins: [tailwindcss(), react()],
         server: {
             host: "localhost",
-            port: desktopPort,
+            port: 19800,
             strictPort: true,
         },
         build: {

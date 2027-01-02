@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <data name="task.prompt_required.title" xml:space="preserve"><value>缺少提示词</value></data>
+  <data name="task.prompt_required.detail" xml:space="preserve"><value>请输入提示词。</value></data>
+  <data name="task.reply_unavailable.title" xml:space="preserve"><value>暂时无法重新生成</value></data>
+  <data name="task.workspace_required.title" xml:space="preserve"><value>需要选择文件夹</value></data>
+  <data name="task.workspace_required.detail" xml:space="preserve"><value>无文件夹时，只能使用 Peony 或应用内自定义智能体进行纯文本对话，不能引用文件或直接代办。</value></data>
+  <data name="task.workspace_fixed.title" xml:space="preserve"><value>不能更换文件夹</value></data>
+  <data name="task.workspace_fixed.detail" xml:space="preserve"><value>这个智能体会一直使用创建任务时选定的文件夹。</value></data>
+  <data name="task.workspace_changed.title" xml:space="preserve"><value>文件夹选择已变化</value></data>
+  <data name="task.workspace_changed.detail" xml:space="preserve"><value>请核对选中的文件夹，再重新发送消息。</value></data>
+  <data name="task.invalid_title.title" xml:space="preserve"><value>对话名称无效</value></data>
+  <data name="task.invalid_title.detail" xml:space="preserve"><value>请输入 1 至 120 个字符的对话名称。</value></data>
+  <data name="task.delete_unavailable.title" xml:space="preserve"><value>暂时无法删除对话</value></data>
+  <data name="task.delete_unavailable.detail" xml:space="preserve"><value>请停止当前运行，等对话结束后再删除。</value></data>
+  <data name="task.reply_unavailable.detail" xml:space="preserve"><value>请选择支持此操作的任务的最新回复，并等当前执行结束后重试。</value></data>
+  <data name="task.invalid_reply_feedback.title" xml:space="preserve"><value>无效的回复反馈</value></data>
+  <data name="task.invalid_reply_feedback.detail" xml:space="preserve"><value>请选择点赞、点踩或清除反馈。</value></data>
+  <data name="agent.name_required.title" xml:space="preserve"><value>缺少智能体名称</value></data>
+  <data name="agent.name_required.detail" xml:space="preserve"><value>请输入智能体名称。</value></data>
+  <data name="agent.executable_unsupported.title" xml:space="preserve"><value>不支持自定义路径</value></data>
+  <data name="agent.executable_unsupported.detail" xml:space="preserve"><value>该智能体不使用外部 CLI 可执行文件，无需手动指定路径。</value></data>
+  <data name="agent.executable_not_found.title" xml:space="preserve"><value>找不到可执行文件</value></data>
+  <data name="agent.executable_not_found.detail" xml:space="preserve"><value>请选择本机已存在的 CLI 可执行文件绝对路径。</value></data>
+  <data name="folder.path_required.title" xml:space="preserve"><value>缺少目录路径</value></data>
+  <data name="folder.path_required.detail" xml:space="preserve"><value>请选择或输入目录路径。</value></data>
+  <data name="folder.directory_not_found.title" xml:space="preserve"><value>目录不存在</value></data>
+  <data name="folder.directory_not_found.detail" xml:space="preserve"><value>请选择一个已存在的目录。</value></data>
+  <data name="folder.not_found.title" xml:space="preserve"><value>未找到工作目录</value></data>
+  <data name="folder.not_found.detail" xml:space="preserve"><value>未找到任务关联的工作目录。</value></data>
+  <data name="skill.path_required.title" xml:space="preserve"><value>缺少技能路径</value></data>
+  <data name="skill.path_required.detail" xml:space="preserve"><value>请输入技能路径。</value></data>
+  <data name="model.unsupported_provider.title" xml:space="preserve"><value>不支持的模型配置</value></data>
+  <data name="model.unsupported_provider.detail" xml:space="preserve"><value>请选择受支持的模型提供方和认证方式。</value></data>
+  <data name="model.entra_requires_azure_openai.title" xml:space="preserve"><value>此提供方不支持 Entra 认证</value></data>
+  <data name="model.entra_requires_azure_openai.detail" xml:space="preserve"><value>仅 Azure OpenAI 支持 Entra 认证，请更换提供方或使用 API 密钥。</value></data>
+  <data name="model.invalid_azure_endpoint.title" xml:space="preserve"><value>Azure OpenAI 终结点无效</value></data>
+  <data name="model.invalid_azure_endpoint.detail" xml:space="preserve"><value>请输入 Azure OpenAI 资源的 HTTPS 地址，不要包含路径、查询参数、片段或凭据。</value></data>
+  <data name="model.deployment_required.title" xml:space="preserve"><value>缺少部署名称</value></data>
+  <data name="model.deployment_required.detail" xml:space="preserve"><value>请输入 Azure OpenAI 部署名称。</value></data>
+  <data name="model.invalid_client_identity.title" xml:space="preserve"><value>客户端身份无效</value></data>
+  <data name="model.invalid_client_identity.detail" xml:space="preserve"><value>使用客户端密钥认证时，请输入有效的租户 ID 和客户端 ID。</value></data>
+  <data name="model.invalid_tenant_id.title" xml:space="preserve"><value>租户 ID 无效</value></data>
+  <data name="model.invalid_tenant_id.detail" xml:space="preserve"><value>使用 Azure CLI 认证时，可留空租户 ID，或填写有效的 GUID。</value></data>
+  <data name="model.invalid_subscription_id.title" xml:space="preserve"><value>订阅 ID 无效</value></data>
+  <data name="model.invalid_subscription_id.detail" xml:space="preserve"><value>仅使用 Azure CLI 认证时才可填写订阅 ID，且必须是有效的 GUID。</value></data>
+  <data name="schedule.unsupported_time_zone.title" xml:space="preserve"><value>不支持的时区</value></data>
+  <data name="schedule.unsupported_time_zone.detail" xml:space="preserve"><value>请选择受支持的时区，或留空以使用本地时区。</value></data>
+  <data name="schedule.invalid_trigger.title" xml:space="preserve"><value>无效的执行规则</value></data>
+  <data name="schedule.invalid_trigger.detail" xml:space="preserve"><value>请检查执行方式、日期、时间或间隔。</value></data>
+  <data name="channel.invalid_configuration.title" xml:space="preserve"><value>消息通道配置无效</value></data>
+  <data name="channel.invalid_configuration.detail" xml:space="preserve"><value>请填写通道名称并选择已安装的消息通道类型。</value></data>
+  <data name="common.internal_error.title" xml:space="preserve"><value>内部错误</value></data>
+  <data name="common.internal_error.detail" xml:space="preserve"><value>处理请求时发生意外错误。</value></data>
+  <data name="fallback.invalid_request.title" xml:space="preserve"><value>请求无效</value></data>
+  <data name="fallback.invalid_request.detail" xml:space="preserve"><value>请检查请求内容后重试。</value></data>
+  <data name="fallback.not_found.title" xml:space="preserve"><value>未找到资源</value></data>
+  <data name="fallback.not_found.detail" xml:space="preserve"><value>找不到请求的资源。</value></data>
+  <data name="api.unsupported_version.title" xml:space="preserve"><value>不支持的 API 版本</value></data>
+  <data name="api.unsupported_version.detail" xml:space="preserve"><value>请使用受支持的版本，或省略 api-version 请求头。</value></data>
+  <data name="request.unsupported_media_type.title" xml:space="preserve"><value>不支持的请求格式</value></data>
+  <data name="request.unsupported_media_type.detail" xml:space="preserve"><value>请检查请求的 Content-Type 后重试。</value></data>
+</root>

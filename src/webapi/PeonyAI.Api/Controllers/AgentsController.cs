@@ -15,6 +15,40 @@ public sealed class AgentsController(AgentService service) : ControllerBase
     public async Task<IActionResult> GetCatalogAsync(CancellationToken ct) =>
         this.Ok(await service.GetCatalogAsync(ct).ConfigureAwait(false));
 
+    /// <summary>获取指定智能体的模型选择策略与运行时自有模型列表。</summary>
+    /// <param name="id">智能体标识。</param>
+    /// <param name="refresh">为 <see langword="true"/> 时绕过短时缓存强制重新探测。</param>
+    /// <param name="ct">取消令牌。</param>
+    /// <returns>模型选择策略及运行时自有模型列表。</returns>
+    [HttpGet("{id}/models")]
+    public async Task<IActionResult> GetModelsAsync(string id, [FromQuery] bool refresh = false, CancellationToken ct = default) =>
+        this.Ok(await service.GetModelCatalogAsync(id, refresh, ct).ConfigureAwait(false));
+
+    /// <summary>更新或清除外部智能体自定义可执行文件路径的请求体。</summary>
+    /// <param name="Path">可执行文件绝对路径；为空时恢复自动探测。</param>
+    public sealed record SetAgentExecutablePathRequest(string? Path);
+
+    /// <summary>设置或清除外部智能体的自定义本地 CLI 可执行文件路径。</summary>
+    /// <param name="id">外部智能体标识。</param>
+    /// <param name="request">路径配置请求。</param>
+    /// <param name="ct">取消令牌。</param>
+    /// <returns>更新后的智能体注册状态或验证错误。</returns>
+    [HttpPut("{id}/executable")]
+    public async Task<IActionResult> SetExecutablePathAsync(
+        string id,
+        [FromBody] SetAgentExecutablePathRequest request,
+        CancellationToken ct)
+    {
+        OperationResult<AgentRegisterStatus> result = await service
+            .SetExecutablePathAsync(id, request.Path, ct)
+            .ConfigureAwait(false);
+        return result.Error is not null
+            ? this.ErrorResponse(result.Error)
+            : result.IsMissing
+                ? this.NotFound()
+                : this.Ok(result.Value);
+    }
+
     /// <summary>安装运行时。</summary>
     /// <param name="id">运行时标识。</param>
     /// <param name="ct">取消令牌。</param>
@@ -35,15 +69,8 @@ public sealed class AgentsController(AgentService service) : ControllerBase
     /// <param name="ct">取消令牌。</param>
     /// <returns>保存后的智能体或请求错误。</returns>
     [HttpPost("custom")]
-    public async Task<IActionResult> CreateUserDefinedAsync([FromBody] UserDefinedAgent agent, CancellationToken ct)
-    {
-        if (string.IsNullOrWhiteSpace(agent.Name))
-        {
-            return this.BadRequest(new { error = "Agent name is required." });
-        }
-
-        return this.Ok(await service.CreateUserDefinedAsync(agent, ct).ConfigureAwait(false));
-    }
+    public Task<IActionResult> CreateUserDefinedAsync([FromBody] UserDefinedAgent agent, CancellationToken ct) =>
+        this.SaveUserDefinedAsync(agent, id: null, ct);
 
     /// <summary>更新用户自定义智能体。</summary>
     /// <param name="id">智能体标识。</param>
@@ -51,8 +78,8 @@ public sealed class AgentsController(AgentService service) : ControllerBase
     /// <param name="ct">取消令牌。</param>
     /// <returns>保存后的智能体。</returns>
     [HttpPut("custom/{id}")]
-    public async Task<IActionResult> UpdateUserDefinedAsync(string id, [FromBody] UserDefinedAgent agent, CancellationToken ct) =>
-        this.Ok(await service.UpdateUserDefinedAsync(id, agent, ct).ConfigureAwait(false));
+    public Task<IActionResult> UpdateUserDefinedAsync(string id, [FromBody] UserDefinedAgent agent, CancellationToken ct) =>
+        this.SaveUserDefinedAsync(agent, id, ct);
 
     /// <summary>删除用户自定义智能体。</summary>
     /// <param name="id">智能体标识。</param>
@@ -61,4 +88,19 @@ public sealed class AgentsController(AgentService service) : ControllerBase
     [HttpDelete("custom/{id}")]
     public async Task<IActionResult> DeleteUserDefinedAsync(string id, CancellationToken ct) =>
         await service.DeleteUserDefinedAsync(id, ct).ConfigureAwait(false) ? this.NoContent() : this.NotFound();
+
+    private async Task<IActionResult> SaveUserDefinedAsync(UserDefinedAgent agent, string? id, CancellationToken ct)
+    {
+        try
+        {
+            UserDefinedAgent saved = await (id is null
+                ? service.CreateUserDefinedAsync(agent, ct)
+                : service.UpdateUserDefinedAsync(id, agent, ct)).ConfigureAwait(false);
+            return this.Ok(saved);
+        }
+        catch (OperationValidationException exception)
+        {
+            return this.ErrorResponse(exception.Error);
+        }
+    }
 }

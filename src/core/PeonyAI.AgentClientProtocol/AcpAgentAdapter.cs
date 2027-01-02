@@ -3,8 +3,8 @@
 namespace PeonyAI.AgentClientProtocol;
 
 /// <summary>
-/// 通用 Agent Client Protocol（ACP v1）本机智能体运行时适配器，通过 Stdio JSON-RPC 2.0 驱动任意兼容 ACP 的 Coding Agent，
-/// 支持会话续跑、流式文本/步骤事件、双向权限审批以及受限工作目录文件读写回调。
+/// 通用外部智能体适配器，通过 Agent Client Protocol（ACP v1，基于命令行标准输入输出的 JSON-RPC 2.0 协议）驱动兼容的本机编程智能体，
+/// 支持继续上次会话、实时推送回复与步骤进度、操作前向用户确认权限，以及在绑定文件夹内安全读写文件。
 /// </summary>
 public sealed class AcpAgentAdapter : IAgentAdapter
 {
@@ -18,13 +18,13 @@ public sealed class AcpAgentAdapter : IAgentAdapter
     private readonly AgentDescriptor _descriptor;
 
     /// <summary>
-    /// 初始化 <see cref="AcpAgentAdapter"/> 实例。
+    /// 创建通用 ACP 智能体适配器。
     /// </summary>
-    /// <param name="processRunner">外部进程运行器。</param>
-    /// <param name="jsonRpcClientFactory">Stdio JSON-RPC 客户端工厂。</param>
-    /// <param name="approvalPolicy">统一审批决策策略。</param>
-    /// <param name="fileGuard">工作区文件边界保护与自动备份服务。</param>
-    /// <param name="options">可选的 ACP 运行时启动配置。</param>
+    /// <param name="processRunner">用来启动和检查本机命令行程序的工具。</param>
+    /// <param name="jsonRpcClientFactory">用来与子进程收发 JSON-RPC 协议消息的工厂。</param>
+    /// <param name="approvalPolicy">决定敏感操作前是否需要用户确认的规则。</param>
+    /// <param name="fileGuard">限制文件只在绑定文件夹内读写，并在修改前自动备份的保护服务。</param>
+    /// <param name="options">可选的启动配置；未传入时使用默认配置。</param>
     public AcpAgentAdapter(
         IExternalProcessRunner processRunner,
         IStdioJsonRpcClientFactory jsonRpcClientFactory,
@@ -96,17 +96,12 @@ public sealed class AcpAgentAdapter : IAgentAdapter
             yield break;
         }
 
-        Channel<AgentRunEvent> channel = Channel.CreateUnbounded<AgentRunEvent>();
-        Task runTask = Task.Run(
-            () => this.ExecuteAcpSessionAsync(executable, request, channel.Writer, cancellationToken),
-            CancellationToken.None);
-
-        await foreach (AgentRunEvent evt in channel.Reader.ReadAllAsync(cancellationToken).ConfigureAwait(false))
+        await foreach (AgentRunEvent evt in AgentStreamRunner.StreamAsync(
+            (writer, token) => this.ExecuteAcpSessionAsync(executable, request, writer, token),
+            cancellationToken).ConfigureAwait(false))
         {
             yield return evt;
         }
-
-        await runTask.ConfigureAwait(false);
     }
 
     /// <summary>
@@ -195,7 +190,19 @@ public sealed class AcpAgentAdapter : IAgentAdapter
     /// <returns>命中的选项标识；若无匹配项返回 <see langword="null"/>（表示取消）。</returns>
     public static string? SelectPermissionOption(
         IReadOnlyList<AcpPermissionOption> options,
-        ApprovalAction action)
+        ApprovalAction action) => SelectPermissionOption(options, action, false);
+
+    /// <summary>
+    /// 根据审批结果选择权限选项，不把单次确认扩大为持久授权。
+    /// </summary>
+    /// <param name="options">ACP 服务端提供的权限选项。</param>
+    /// <param name="action">用户或策略决定的审批动作。</param>
+    /// <param name="singleUse">为真时只接受单次允许或单次拒绝。</param>
+    /// <returns>匹配的选项标识；没有匹配项时返回空值并取消。</returns>
+    public static string? SelectPermissionOption(
+        IReadOnlyList<AcpPermissionOption> options,
+        ApprovalAction action,
+        bool singleUse)
     {
         ArgumentNullException.ThrowIfNull(options);
         if (options.Count == 0)
@@ -213,6 +220,11 @@ public sealed class AcpAgentAdapter : IAgentAdapter
 
         foreach (string behavior in preferredBehaviors)
         {
+            if (singleUse && behavior.EndsWith("_always", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
             AcpPermissionOption? matched = options.FirstOrDefault(o =>
                 string.Equals(o.Behavior, behavior, StringComparison.OrdinalIgnoreCase));
             if (matched is not null)
@@ -361,8 +373,8 @@ public sealed class AcpAgentAdapter : IAgentAdapter
                         },
                         clientInfo = new
                         {
-                            name = "peonyai",
-                            title = "Peony AI",
+                            name = "peony",
+                            title = "Peony",
                             version = "0.1.0",
                         },
                     }).ConfigureAwait(false);
@@ -448,13 +460,27 @@ public sealed class AcpAgentAdapter : IAgentAdapter
                 }
                 else
                 {
-                    writer.TryWrite(new RunCompletedEvent($"Completed ({stopReason})"));
+                    RunUsageAccumulator usage = new();
+                    if (promptResult.TryGetProperty("usage", out JsonElement usageProp) && usageProp.ValueKind == JsonValueKind.Object)
+                    {
+                        long? input = ReadInt64(usageProp, "inputTokens") ?? ReadInt64(usageProp, "input_tokens") ?? ReadInt64(usageProp, "promptTokens");
+                        long? output = ReadInt64(usageProp, "outputTokens") ?? ReadInt64(usageProp, "output_tokens") ?? ReadInt64(usageProp, "completionTokens");
+                        long? cached = ReadInt64(usageProp, "cachedInputTokens") ?? ReadInt64(usageProp, "cached_input_tokens") ?? ReadInt64(usageProp, "cachedReadTokens");
+                        long? total = ReadInt64(usageProp, "totalTokens") ?? ReadInt64(usageProp, "total_tokens");
+                        usage.SetTurnTotal(request.ModelId, input, output, cached, total);
+                    }
+
+                    writer.TryWrite(usage.BuildCompletedEvent($"Completed ({stopReason})", request.ModelId));
                 }
             }
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             writer.TryWrite(new RunFailedEvent("cancelled", "ACP execution was cancelled."));
+        }
+        catch (OperationCanceledException)
+        {
+            writer.TryWrite(new RunFailedEvent("dependency_interrupted", "An ACP dependency interrupted the operation."));
         }
         catch (Exception ex)
         {
@@ -486,10 +512,13 @@ public sealed class AcpAgentAdapter : IAgentAdapter
             ApprovalDecision decision = await this._approvalPolicy.EvaluateAsync(
                 request.ExecutionMode,
                 approval,
-                req => writer.TryWrite(new ApprovalRequiredEvent(req.ApprovalId, req.Title, req.Description, req.Preview)),
+                req => writer.TryWrite(new ApprovalRequiredEvent(req.ApprovalId, req.Title, req.Description, req.Preview)
+                {
+                    SingleUse = request.RequiresSingleUseApprovals,
+                }),
                 cancellationToken).ConfigureAwait(false);
 
-            string? selectedOptionId = SelectPermissionOption(prompt.Options, decision.Action);
+            string? selectedOptionId = SelectPermissionOption(prompt.Options, decision.Action, request.RequiresSingleUseApprovals);
             object outcome = selectedOptionId is not null
                 ? new { outcome = "selected", optionId = selectedOptionId }
                 : new { outcome = "cancelled" };
@@ -618,6 +647,14 @@ public sealed class AcpAgentAdapter : IAgentAdapter
         }
     }
 
+    private static long? ReadInt64(JsonElement obj, string propertyName) =>
+        obj.TryGetProperty(propertyName, out JsonElement prop)
+        && prop.ValueKind == JsonValueKind.Number
+        && prop.TryGetInt64(out long value)
+        && value >= 0
+            ? value
+            : null;
+
     private static IReadOnlyList<AgentRunEvent> ParseSessionUpdate(JsonElement parameters)
     {
         if (!parameters.TryGetProperty("update", out JsonElement update) || update.ValueKind != JsonValueKind.Object)
@@ -641,31 +678,30 @@ public sealed class AcpAgentAdapter : IAgentAdapter
                 return string.IsNullOrEmpty(text) ? [] : [new TextDeltaEvent(text)];
             }
 
-            case "agent_thought_chunk":
-            {
-                string? text = ExtractContentChunkText(update);
-                return string.IsNullOrWhiteSpace(text)
-                    ? []
-                    : [new StepUpdatedEvent("acp-thought", "思考过程", text.Trim(), false)];
-            }
-
             case "tool_call":
             case "tool_call_update":
             {
-                string toolCallId = update.TryGetProperty("toolCallId", out JsonElement idProp)
-                    ? idProp.GetString() ?? "tool"
-                    : "tool";
+                string? toolCallId = update.TryGetProperty("toolCallId", out JsonElement idProp) && idProp.ValueKind == JsonValueKind.String
+                    ? idProp.GetString()
+                    : null;
                 string title = update.TryGetProperty("title", out JsonElement titleProp) && !string.IsNullOrWhiteSpace(titleProp.GetString())
                     ? titleProp.GetString()!
                     : update.TryGetProperty("name", out JsonElement nameProp) && !string.IsNullOrWhiteSpace(nameProp.GetString())
                         ? nameProp.GetString()!
-                        : "ACP 工具调用";
-                string status = update.TryGetProperty("status", out JsonElement statusProp)
-                    ? statusProp.GetString() ?? "in_progress"
-                    : "in_progress";
-                bool completed = string.Equals(status, "completed", StringComparison.OrdinalIgnoreCase)
-                    || string.Equals(status, "failed", StringComparison.OrdinalIgnoreCase);
-                return [new StepUpdatedEvent($"acp-tool-{toolCallId}", title, $"Status: {status}", completed)];
+                        : updateType == "tool_call" ? "ACP 工具调用" : string.Empty;
+                string? status = update.TryGetProperty("status", out JsonElement statusProp) && statusProp.ValueKind == JsonValueKind.String
+                    ? statusProp.GetString()
+                    : updateType == "tool_call" ? "pending" : null;
+                if (status is null && updateType == "tool_call_update")
+                {
+                    return [];
+                }
+
+                string? toolStatus = status is "pending" or "in_progress" or "completed" or "failed" ? status : null;
+                return [new StepUpdatedEvent($"acp-tool-{toolCallId ?? "tool"}", title, null, status is "completed" or "failed")
+                {
+                    ToolStatus = string.IsNullOrWhiteSpace(toolCallId) ? null : toolStatus,
+                }];
             }
 
             case "plan":
@@ -675,20 +711,23 @@ public sealed class AcpAgentAdapter : IAgentAdapter
                     return [];
                 }
 
-                List<string> lines = [];
-                foreach (JsonElement entry in entriesProp.EnumerateArray())
+                List<RunTodoItem> items = [];
+                foreach (JsonElement entry in entriesProp.EnumerateArray().Take(50))
                 {
-                    string? content = entry.TryGetProperty("content", out JsonElement cProp) ? cProp.GetString() : null;
-                    string status = entry.TryGetProperty("status", out JsonElement sProp) ? sProp.GetString() ?? "pending" : "pending";
+                    if (entry.ValueKind != JsonValueKind.Object)
+                    {
+                        continue;
+                    }
+
+                    string? content = entry.TryGetProperty("content", out JsonElement cProp) && cProp.ValueKind == JsonValueKind.String ? cProp.GetString()?.Trim() : null;
+                    string? status = entry.TryGetProperty("status", out JsonElement sProp) && sProp.ValueKind == JsonValueKind.String ? sProp.GetString() : null;
                     if (!string.IsNullOrWhiteSpace(content))
                     {
-                        lines.Add($"[{status}] {content}");
+                        items.Add(new(content[..Math.Min(content.Length, 500)], status is "completed" or "in_progress" ? status : "pending"));
                     }
                 }
 
-                return lines.Count > 0
-                    ? [new StepUpdatedEvent("acp-plan", "执行计划更新", string.Join(" | ", lines), false)]
-                    : [];
+                return [new RunTodoUpdatedEvent(items)];
             }
 
             default:

@@ -3,9 +3,15 @@
   <PropertyGroup>
     <RootNamespace>PeonyAI.Api</RootNamespace>
     <AssemblyName>PeonyAI.Api</AssemblyName>
+    <InvariantGlobalization>false</InvariantGlobalization>
   </PropertyGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="PeonyAI.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.OpenApi" />
     <PackageReference Include="OpenTelemetry.Extensions.Hosting" />
     <PackageReference Include="OpenTelemetry.Exporter.OpenTelemetryProtocol" />
     <PackageReference Include="OpenTelemetry.Instrumentation.AspNetCore" />
@@ -13,12 +19,13 @@
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\..\core\PeonyAI\PeonyAI.csproj" />
-    <ProjectReference Include="..\..\core\integrated-agent\PeonyAI.Antigravity\PeonyAI.Antigravity.csproj" />
-    <ProjectReference Include="..\..\core\integrated-agent\PeonyAI.ClaudeCode\PeonyAI.ClaudeCode.csproj" />
-    <ProjectReference Include="..\..\core\integrated-agent\PeonyAI.Codex\PeonyAI.Codex.csproj" />
-    <ProjectReference Include="..\..\core\integrated-agent\PeonyAI.GithubCopilot\PeonyAI.GithubCopilot.csproj" />
-    <ProjectReference Include="..\..\core\integrated-agent\PeonyAI.PiAgent\PeonyAI.PiAgent.csproj" />
+    <ProjectReference Include="../../core/PeonyAI/PeonyAI.csproj" />
+    <ProjectReference Include="../../core/integrated-agent/PeonyAI.Agents.Antigravity/PeonyAI.Agents.Antigravity.csproj" />
+    <ProjectReference Include="../../core/integrated-agent/PeonyAI.Agents.ClaudeCode/PeonyAI.Agents.ClaudeCode.csproj" />
+    <ProjectReference Include="../../core/integrated-agent/PeonyAI.Agents.Codex/PeonyAI.Agents.Codex.csproj" />
+    <ProjectReference Include="../../core/integrated-agent/PeonyAI.Agents.GithubCopilot/PeonyAI.Agents.GithubCopilot.csproj" />
+    <ProjectReference Include="../../core/integrated-agent/PeonyAI.Agents.PiAgent/PeonyAI.Agents.PiAgent.csproj" />
+    <ProjectReference Include="../../core/integrated-channel/PeonyAI.Channels.Slack/PeonyAI.Channels.Slack.csproj" />
   </ItemGroup>
 
 </Project>

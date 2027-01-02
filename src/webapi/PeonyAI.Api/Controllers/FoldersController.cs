@@ -23,11 +23,11 @@ public sealed class FoldersController(WorkspaceService service) : ControllerBase
     {
         if (string.IsNullOrWhiteSpace(request.Path))
         {
-            return this.BadRequest(new { error = "Folder path is required." });
+            return this.ErrorResponse(PeonyErrors.FolderPathRequired);
         }
 
         OperationResult<FolderInfo> result = await service.CreateFolderAsync(request.Path, request.Name, ct).ConfigureAwait(false);
-        return result.Error is not null ? this.BadRequest(new { error = result.Error }) : this.Created($"/api/folders/{result.Value!.Id}", result.Value);
+        return result.Error is not null ? this.ErrorResponse(result.Error) : this.Created($"/api/folders/{result.Value!.Id}", result.Value);
     }
 
     /// <summary>删除工作目录。</summary>
@@ -38,10 +38,10 @@ public sealed class FoldersController(WorkspaceService service) : ControllerBase
     public async Task<IActionResult> DeleteAsync(Guid id, CancellationToken ct) =>
         await service.DeleteFolderAsync(id, ct).ConfigureAwait(false) ? this.NoContent() : this.NotFound();
 
-    /// <summary>列出工作目录顶层文件。</summary>
+    /// <summary>列出工作目录及子目录中的文件相对路径。</summary>
     /// <param name="id">目录标识。</param>
     /// <param name="ct">取消令牌。</param>
-    /// <returns>文件名列表。</returns>
+    /// <returns>文件相对路径列表。</returns>
     [HttpGet("{id:guid}/files")]
     public async Task<IActionResult> ListFilesAsync(Guid id, CancellationToken ct)
     {

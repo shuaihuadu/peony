@@ -1,0 +1,320 @@
+// Copyright (c) ShuaiHua Du. All rights reserved.
+
+namespace PeonyAI.Models;
+
+public sealed partial class AnthropicMessagesBridge
+{
+    /// <summary>
+    /// 将 Anthropic Messages JSON 请求转换为统一的 <see cref="ChatMessage"/> 列表与 <see cref="ChatOptions"/>。
+    /// </summary>
+    /// <param name="root">Anthropic 请求根 JSON 元素。</param>
+    /// <param name="defaultModel">提供方默认模型名称。</param>
+    /// <returns>转换结果。</returns>
+    public static TranslatedRequest TranslateRequest(JsonElement root, string defaultModel)
+    {
+        List<ChatMessage> messages = [];
+
+        if (root.TryGetProperty("system", out JsonElement systemProp))
+        {
+            string? systemText = ExtractSystemPrompt(systemProp);
+            if (!string.IsNullOrWhiteSpace(systemText))
+            {
+                messages.Add(new ChatMessage(ChatRole.System, systemText));
+            }
+        }
+
+        if (root.TryGetProperty("messages", out JsonElement messagesProp) && messagesProp.ValueKind == JsonValueKind.Array)
+        {
+            foreach (JsonElement item in messagesProp.EnumerateArray())
+            {
+                AppendTranslatedMessage(item, messages);
+            }
+        }
+
+        string requestedModel = root.TryGetProperty("model", out JsonElement modelProp) && modelProp.ValueKind == JsonValueKind.String
+            ? modelProp.GetString() ?? defaultModel
+            : defaultModel;
+        bool stream = root.TryGetProperty("stream", out JsonElement streamProp) && streamProp.ValueKind == JsonValueKind.True;
+
+        ChatOptions options = new()
+        {
+            ModelId = requestedModel,
+        };
+
+        if (root.TryGetProperty("max_tokens", out JsonElement maxTokensProp) && maxTokensProp.TryGetInt32(out int maxTokens))
+        {
+            options.MaxOutputTokens = maxTokens;
+        }
+
+        if (root.TryGetProperty("temperature", out JsonElement tempProp) && tempProp.TryGetSingle(out float temperature))
+        {
+            options.Temperature = temperature;
+        }
+
+        if (root.TryGetProperty("top_p", out JsonElement topPProp) && topPProp.TryGetSingle(out float topP))
+        {
+            options.TopP = topP;
+        }
+
+        if (TryTranslateReasoning(root) is { } reasoningOptions)
+        {
+            options.Reasoning = reasoningOptions;
+        }
+
+        if (root.TryGetProperty("stop_sequences", out JsonElement stopProp) && stopProp.ValueKind == JsonValueKind.Array)
+        {
+            List<string> stops = [];
+            foreach (JsonElement stop in stopProp.EnumerateArray())
+            {
+                string? s = stop.GetString();
+                if (!string.IsNullOrEmpty(s))
+                {
+                    stops.Add(s);
+                }
+            }
+
+            if (stops.Count > 0)
+            {
+                options.StopSequences = stops;
+            }
+        }
+
+        if (root.TryGetProperty("tools", out JsonElement toolsProp) && toolsProp.ValueKind == JsonValueKind.Array)
+        {
+            List<AITool> tools = [];
+            foreach (JsonElement toolElement in toolsProp.EnumerateArray())
+            {
+                string? name = toolElement.TryGetProperty("name", out JsonElement nameProp) ? nameProp.GetString() : null;
+                if (string.IsNullOrWhiteSpace(name))
+                {
+                    continue;
+                }
+
+                string description = toolElement.TryGetProperty("description", out JsonElement descProp)
+                    ? descProp.GetString() ?? string.Empty
+                    : string.Empty;
+                JsonElement schema = toolElement.TryGetProperty("input_schema", out JsonElement schemaProp)
+                    ? schemaProp.Clone()
+                    : JsonDocument.Parse("{\"type\":\"object\",\"properties\":{}}").RootElement.Clone();
+                tools.Add(new BridgeToolDeclaration(name, description, schema));
+            }
+
+            if (tools.Count > 0)
+            {
+                options.Tools = tools;
+            }
+        }
+
+        return new TranslatedRequest(messages, options, requestedModel, stream);
+    }
+
+    private static ReasoningOptions? TryTranslateReasoning(JsonElement root)
+    {
+        if (root.TryGetProperty("output_config", out JsonElement outputConfig)
+            && outputConfig.ValueKind == JsonValueKind.Object
+            && outputConfig.TryGetProperty("effort", out JsonElement effortProp)
+            && effortProp.ValueKind == JsonValueKind.String)
+        {
+            ReasoningEffort? mapped = effortProp.GetString()?.Trim().ToLowerInvariant() switch
+            {
+                "none" or "off" => ReasoningEffort.None,
+                "low" => ReasoningEffort.Low,
+                "medium" => ReasoningEffort.Medium,
+                "high" => ReasoningEffort.High,
+                "max" or "xhigh" => ReasoningEffort.ExtraHigh,
+                _ => null,
+            };
+            if (mapped is not null)
+            {
+                return new ReasoningOptions { Effort = mapped };
+            }
+        }
+
+        // Anthropic clients (including GitHub Copilot SDK / Claude Code) send
+        // `"thinking": { "type": "disabled" }` on non-thinking or tool-continuation turns
+        // simply to avoid Anthropic extended-thinking blocks. Do NOT translate that into
+        // `ReasoningEffort.None`, because OpenAI Responses / Azure reasoning-only models
+        // (e.g. gpt-6.1-sol, o3, gpt-5) reject `reasoning.effort = "none"` with HTTP 400.
+        return null;
+    }
+
+    private static string? ExtractSystemPrompt(JsonElement systemProp)
+    {
+        if (systemProp.ValueKind == JsonValueKind.String)
+        {
+            return systemProp.GetString();
+        }
+
+        if (systemProp.ValueKind != JsonValueKind.Array)
+        {
+            return null;
+        }
+
+        StringBuilder sb = new();
+        foreach (JsonElement block in systemProp.EnumerateArray())
+        {
+            if (block.ValueKind == JsonValueKind.Object
+                && block.TryGetProperty("text", out JsonElement textProp)
+                && textProp.ValueKind == JsonValueKind.String)
+            {
+                if (sb.Length > 0)
+                {
+                    sb.AppendLine();
+                }
+
+                sb.Append(textProp.GetString());
+            }
+        }
+
+        return sb.Length > 0 ? sb.ToString() : null;
+    }
+
+    private static void AppendTranslatedMessage(JsonElement item, List<ChatMessage> target)
+    {
+        string roleName = item.TryGetProperty("role", out JsonElement roleProp)
+            ? roleProp.GetString() ?? "user"
+            : "user";
+        ChatRole role = string.Equals(roleName, "assistant", StringComparison.OrdinalIgnoreCase)
+            ? ChatRole.Assistant
+            : ChatRole.User;
+
+        if (!item.TryGetProperty("content", out JsonElement contentProp))
+        {
+            return;
+        }
+
+        if (contentProp.ValueKind == JsonValueKind.String)
+        {
+            string? text = contentProp.GetString();
+            if (!string.IsNullOrEmpty(text))
+            {
+                target.Add(new ChatMessage(role, text));
+            }
+
+            return;
+        }
+
+        if (contentProp.ValueKind != JsonValueKind.Array)
+        {
+            return;
+        }
+
+        List<AIContent> toolResults = [];
+        List<AIContent> regularContents = [];
+
+        foreach (JsonElement block in contentProp.EnumerateArray())
+        {
+            string? blockType = block.TryGetProperty("type", out JsonElement typeProp)
+                ? typeProp.GetString()
+                : null;
+
+            switch (blockType)
+            {
+                case "text":
+                {
+                    string? text = block.TryGetProperty("text", out JsonElement textProp) ? textProp.GetString() : null;
+                    if (!string.IsNullOrEmpty(text))
+                    {
+                        regularContents.Add(new TextContent(text));
+                    }
+
+                    break;
+                }
+
+                case "tool_use":
+                {
+                    string callId = block.TryGetProperty("id", out JsonElement idProp)
+                        ? idProp.GetString() ?? $"toolu_{Guid.CreateVersion7():N}"
+                        : $"toolu_{Guid.CreateVersion7():N}";
+                    string name = block.TryGetProperty("name", out JsonElement nameProp)
+                        ? nameProp.GetString() ?? "tool"
+                        : "tool";
+                    Dictionary<string, object?>? arguments = block.TryGetProperty("input", out JsonElement inputProp)
+                        && inputProp.ValueKind == JsonValueKind.Object
+                        ? JsonSerializer.Deserialize<Dictionary<string, object?>>(inputProp.GetRawText(), JsonDefaults.Web)
+                        : null;
+                    regularContents.Add(new FunctionCallContent(callId, name, arguments));
+                    break;
+                }
+
+                case "tool_result":
+                {
+                    string callId = block.TryGetProperty("tool_use_id", out JsonElement idProp)
+                        ? idProp.GetString() ?? string.Empty
+                        : string.Empty;
+                    string resultText = ExtractToolResultText(block);
+                    toolResults.Add(new FunctionResultContent(callId, resultText));
+                    break;
+                }
+            }
+        }
+
+        if (toolResults.Count > 0)
+        {
+            target.Add(new ChatMessage(ChatRole.Tool, toolResults));
+        }
+
+        if (regularContents.Count > 0)
+        {
+            target.Add(new ChatMessage(role, regularContents));
+        }
+    }
+
+    private static string ExtractToolResultText(JsonElement block)
+    {
+        if (!block.TryGetProperty("content", out JsonElement contentProp))
+        {
+            return string.Empty;
+        }
+
+        if (contentProp.ValueKind == JsonValueKind.String)
+        {
+            return contentProp.GetString() ?? string.Empty;
+        }
+
+        if (contentProp.ValueKind == JsonValueKind.Array)
+        {
+            StringBuilder sb = new();
+            foreach (JsonElement part in contentProp.EnumerateArray())
+            {
+                if (part.ValueKind == JsonValueKind.Object
+                    && part.TryGetProperty("text", out JsonElement textProp)
+                    && textProp.ValueKind == JsonValueKind.String)
+                {
+                    if (sb.Length > 0)
+                    {
+                        sb.AppendLine();
+                    }
+
+                    sb.Append(textProp.GetString());
+                }
+            }
+
+            return sb.ToString();
+        }
+
+        return contentProp.GetRawText();
+    }
+
+    /// <summary>
+    /// 表示转换后的 Anthropic Messages 请求结构。
+    /// </summary>
+    /// <param name="Messages">转换后的统一对话消息列表。</param>
+    /// <param name="Options">转换后的推理选项。</param>
+    /// <param name="RequestedModel">请求指定的模型名称。</param>
+    /// <param name="Stream">是否启用 SSE 流式响应。</param>
+    public sealed record TranslatedRequest(
+        IReadOnlyList<ChatMessage> Messages,
+        ChatOptions Options,
+        string RequestedModel,
+        bool Stream);
+
+    private sealed class BridgeToolDeclaration(string name, string description, JsonElement jsonSchema) : AIFunctionDeclaration
+    {
+        public override string Name => name;
+
+        public override string Description => description;
+
+        public override JsonElement JsonSchema => jsonSchema;
+    }
+}

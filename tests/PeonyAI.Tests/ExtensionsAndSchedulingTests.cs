@@ -1,98 +1,65 @@
 // Copyright (c) ShuaiHua Du. All rights reserved.
 
-using PeonyAI.ClaudeCode;
-using PeonyAI.Codex;
+using PeonyAI.Agents.ClaudeCode;
+using PeonyAI.Agents.Codex;
 
 namespace PeonyAI.Tests;
 
 [TestClass]
 public sealed class ExtensionsAndSchedulingTests
 {
-    private string _tempRoot = string.Empty;
-    private PeonySqliteStore _store = null!;
-
-    [TestInitialize]
-    public async Task InitializeAsync()
-    {
-        this._tempRoot = Path.Combine(Path.GetTempPath(), $"peonyai-ext-{Guid.NewGuid():N}");
-        Directory.CreateDirectory(this._tempRoot);
-        this._store = new PeonySqliteStore(Path.Combine(this._tempRoot, "peonyai.db"));
-        await this._store.InitializeAsync().ConfigureAwait(false);
-    }
-
-    [TestCleanup]
-    public void Cleanup()
-    {
-        if (Directory.Exists(this._tempRoot))
-        {
-            Directory.Delete(this._tempRoot, recursive: true);
-        }
-    }
-
     [TestMethod]
-    public async Task SkillDirectoryScanner_ScansMultipleDirectoriesAndPersistsToggleAsync()
+    public void ScheduleTriggerMatcher_MatchesSelectedWeekdaysAndOneTimeDate()
     {
         // Arrange
-        string skillDirA = Path.Combine(this._tempRoot, "skills-a", "weekly-report");
-        string skillDirB = Path.Combine(this._tempRoot, "skills-b", "excel-clean");
-        Directory.CreateDirectory(skillDirA);
-        Directory.CreateDirectory(skillDirB);
-
-        await File.WriteAllTextAsync(
-            Path.Combine(skillDirA, "SKILL.md"),
-            """
-            ---
-            name: Weekly Report
-            description: Summarize weekly notes into a concise brief.
-            ---
-            # Weekly Report
-            """).ConfigureAwait(false);
-
-        await File.WriteAllTextAsync(
-            Path.Combine(skillDirB, "SKILL.md"),
-            "# Excel Cleaner\nRemove duplicates from spreadsheets.").ConfigureAwait(false);
-
-        await this._store.AddSkillPathAsync(Path.Combine(this._tempRoot, "skills-a")).ConfigureAwait(false);
-        await this._store.AddSkillPathAsync(Path.Combine(this._tempRoot, "skills-b")).ConfigureAwait(false);
-
-        SkillDirectoryScanner scanner = new(this._store);
-
-        // Act
-        IReadOnlyList<SkillDescriptor> beforeToggle = await scanner.ScanAsync().ConfigureAwait(false);
-        await scanner.SetSkillEnabledAsync("weekly-report", false).ConfigureAwait(false);
-        IReadOnlyList<SkillDescriptor> afterToggle = await scanner.ScanAsync().ConfigureAwait(false);
-
-        // Assert
-        SkillDescriptor? weeklyBefore = beforeToggle.FirstOrDefault(static s => s.Id == "weekly-report");
-        SkillDescriptor? excelBefore = beforeToggle.FirstOrDefault(static s => s.Id == "excel-clean");
-        SkillDescriptor? weeklyAfter = afterToggle.FirstOrDefault(static s => s.Id == "weekly-report");
-
-        Assert.IsNotNull(weeklyBefore);
-        Assert.AreEqual("Weekly Report", weeklyBefore.Name);
-        Assert.AreEqual("Summarize weekly notes into a concise brief.", weeklyBefore.Description);
-        Assert.IsTrue(weeklyBefore.Enabled);
-
-        Assert.IsNotNull(excelBefore);
-        Assert.AreEqual("Excel Cleaner", excelBefore.Name);
-
-        Assert.IsNotNull(weeklyAfter);
-        Assert.IsFalse(weeklyAfter.Enabled);
-    }
-
-    [TestMethod]
-    public void ScheduleCadenceMatcher_MatchesDailyWeekdayWeeklyAndMonthlyCadences()
-    {
-        // Arrange
-        DateTimeOffset fridayEvening = new(2026, 12, 11, 17, 30, 0, TimeSpan.FromHours(8));
-        DateTimeOffset saturdayMorning = new(2026, 12, 12, 9, 30, 0, TimeSpan.FromHours(8));
-        DateTimeOffset firstOfMonth = new(2026, 12, 1, 10, 0, 0, TimeSpan.FromHours(8));
+        TimeZoneInfo zone = TimeZoneResolver.ResolveTimeZone("Asia/Shanghai");
+        DateTimeOffset monday = new(2026, 12, 7, 1, 0, 20, TimeSpan.Zero);
+        DateTimeOffset runningSince = monday.AddHours(-1);
+        ScheduleTrigger once = new(ScheduleTriggerKind.Once, new TimeOnly(9, 0), new DateOnly(2026, 12, 7));
+        ScheduleTrigger weekly = new(ScheduleTriggerKind.Weekly, new TimeOnly(9, 0), Weekdays: [DayOfWeek.Monday, DayOfWeek.Wednesday]);
 
         // Act & Assert
-        Assert.IsTrue(ScheduleCadenceMatcher.IsDueAt("每天 17:30", fridayEvening));
-        Assert.IsFalse(ScheduleCadenceMatcher.IsDueAt("每天 09:00", fridayEvening));
-        Assert.IsTrue(ScheduleCadenceMatcher.IsDueAt("每周五 17:30", fridayEvening));
-        Assert.IsFalse(ScheduleCadenceMatcher.IsDueAt("每个工作日 09:30", saturdayMorning));
-        Assert.IsTrue(ScheduleCadenceMatcher.IsDueAt("每月 1 日 10:00", firstOfMonth));
+        Assert.IsTrue(ScheduleTriggerMatcher.IsDueAt(once, zone, monday, runningSince));
+        Assert.IsFalse(ScheduleTriggerMatcher.IsDueAt(once, zone, monday.AddDays(1), runningSince));
+        Assert.IsFalse(ScheduleTriggerMatcher.IsDueAt(once, zone, monday, monday.AddSeconds(-5)));
+        Assert.IsTrue(ScheduleTriggerMatcher.IsDueAt(weekly, zone, monday, runningSince));
+        Assert.IsFalse(ScheduleTriggerMatcher.IsDueAt(weekly, zone, monday.AddDays(1), runningSince));
+        Assert.IsTrue(ScheduleTriggerMatcher.IsDueAt(weekly, zone, monday.AddDays(2), runningSince));
+    }
+
+    [TestMethod]
+    public void ScheduleTriggerMatcher_SkipsMissedIntervalsWithoutReanchoring()
+    {
+        // Arrange
+        DateTimeOffset start = new(2026, 12, 20, 9, 0, 0, TimeSpan.Zero);
+        ScheduleTrigger trigger = new(ScheduleTriggerKind.Interval, StartAt: start, IntervalMinutes: 15);
+        ScheduleTrigger hourly = trigger with { IntervalMinutes = 120 };
+        DateTimeOffset reopened = start.AddMinutes(22);
+
+        // Act & Assert
+        Assert.IsFalse(ScheduleTriggerMatcher.IsDueAt(trigger, TimeZoneInfo.Utc, start.AddMinutes(-15), start.AddDays(-1)));
+        Assert.IsTrue(ScheduleTriggerMatcher.IsDueAt(trigger, TimeZoneInfo.Utc, start, start));
+        Assert.IsFalse(ScheduleTriggerMatcher.IsDueAt(trigger, TimeZoneInfo.Utc, reopened, reopened));
+        Assert.IsTrue(ScheduleTriggerMatcher.IsDueAt(trigger, TimeZoneInfo.Utc, start.AddMinutes(30).AddSeconds(20), reopened));
+        Assert.IsFalse(ScheduleTriggerMatcher.IsDueAt(trigger, TimeZoneInfo.Utc, start.AddMinutes(30).AddSeconds(20), start.AddMinutes(30).AddSeconds(5)));
+        Assert.IsFalse(ScheduleTriggerMatcher.IsDueAt(hourly, TimeZoneInfo.Utc, start.AddHours(1), reopened));
+        Assert.IsTrue(ScheduleTriggerMatcher.IsDueAt(hourly, TimeZoneInfo.Utc, start.AddHours(2), reopened));
+    }
+
+    [TestMethod]
+    public void ScheduleTriggerMatcher_MatchesDailyAndMonthlyDates()
+    {
+        // Arrange
+        DateTimeOffset aprilEnd = new(2026, 4, 30, 10, 0, 0, TimeSpan.Zero);
+        DateTimeOffset runningSince = aprilEnd.AddHours(-1);
+        ScheduleTrigger daily = new(ScheduleTriggerKind.Daily, new TimeOnly(10, 0));
+        ScheduleTrigger monthly = new(ScheduleTriggerKind.Monthly, daily.Time, DayOfMonth: 31);
+
+        // Act & Assert
+        Assert.IsTrue(ScheduleTriggerMatcher.IsDueAt(daily, TimeZoneInfo.Utc, aprilEnd, runningSince));
+        Assert.IsFalse(ScheduleTriggerMatcher.IsDueAt(daily, TimeZoneInfo.Utc, aprilEnd.AddMinutes(1), runningSince));
+        Assert.IsFalse(ScheduleTriggerMatcher.IsDueAt(monthly, TimeZoneInfo.Utc, aprilEnd, runningSince));
+        Assert.IsTrue(ScheduleTriggerMatcher.IsDueAt(monthly, TimeZoneInfo.Utc, aprilEnd.AddDays(31), runningSince));
     }
 
     [TestMethod]
@@ -145,6 +112,8 @@ public sealed class ExtensionsAndSchedulingTests
             """{"jsonrpc":"2.0","id":2,"result":{"thread":{"id":"thr-100"}}}""",
             """{"jsonrpc":"2.0","method":"item/agentMessage/delta","params":{"delta":"Planning edits..."}}""",
             """{"jsonrpc":"2.0","id":42,"method":"item/commandExecution/requestApproval","params":{"command":"python clean.py"}}""",
+            """{"jsonrpc":"2.0","method":"item/started","params":{"item":{"id":"item-1","type":"commandExecution","status":"inProgress"}}}""",
+            """{"jsonrpc":"2.0","method":"item/completed","params":{"item":{"id":"item-1","type":"commandExecution","status":"failed","exitCode":1}}}""",
             """{"jsonrpc":"2.0","method":"item/completed","params":{"item":{"type":"fileChange"}}}""",
             """{"jsonrpc":"2.0","method":"turn/completed","params":{"status":"completed"}}""",
         ];
@@ -168,114 +137,26 @@ public sealed class ExtensionsAndSchedulingTests
         Assert.IsNotNull(capturedApproval);
         Assert.AreEqual(42L, capturedApproval.JsonRpcId);
         Assert.IsTrue(capturedApproval.Preview.Contains("python clean.py", StringComparison.Ordinal));
-        Assert.IsTrue(allEvents.OfType<StepUpdatedEvent>().Any());
+        StepUpdatedEvent[] toolUpdates = allEvents.OfType<StepUpdatedEvent>().Where(item => item.StepId == "codex-tool-item-1").ToArray();
+        CollectionAssert.AreEqual(new[] { "in_progress", "failed" }, toolUpdates.Select(item => item.ToolStatus).ToArray());
+        Assert.AreEqual("Exit code: 1", toolUpdates[1].Detail);
         Assert.IsTrue(allEvents.OfType<RunCompletedEvent>().Any());
     }
 
     [TestMethod]
-    public async Task RuntimeEnvironmentService_DetectsCoreRuntimesAndPersistsCustomPathsAsync()
+    public void ScheduleTriggerMatcher_DoesNotShiftSkippedTimesOrRepeatAmbiguousTimes()
     {
         // Arrange
-        RuntimeEnvironmentService service = new(this._store);
-
-        // Act
-        IReadOnlyList<RuntimeEnvironmentStatus> detected = await service.DetectAllAsync().ConfigureAwait(false);
-        RuntimeEnvironmentStatus? updated = await service.SetCustomPathAsync("java", "/custom/jdk/bin/java").ConfigureAwait(false);
-        string resolvedJava = await service.ResolveExecutableAsync("java").ConfigureAwait(false);
-        RuntimeEnvironmentStatus? cleared = await service.SetCustomPathAsync("java", null).ConfigureAwait(false);
-
-        // Assert
-        Assert.AreEqual(6, detected.Count);
-        Assert.IsTrue(detected.Any(static e => e.Id == "dotnet" && e.IsAvailable));
-        Assert.IsNotNull(updated);
-        Assert.AreEqual("/custom/jdk/bin/java", updated.CustomPath);
-        Assert.AreEqual("/custom/jdk/bin/java", resolvedJava);
-        Assert.IsNotNull(cleared);
-        Assert.IsNull(cleared.CustomPath);
-    }
-
-    [TestMethod]
-    public void ScheduleCadenceMatcher_MatchesEnglishWeeklyAndMonthlyCadences()
-    {
-        // Arrange
-        DateTimeOffset fridayEvening = new(2026, 12, 11, 17, 30, 0, TimeSpan.Zero);
-        DateTimeOffset mondayMorning = new(2026, 12, 7, 9, 0, 0, TimeSpan.Zero);
-        DateTimeOffset firstOfMonth = new(2026, 12, 1, 10, 0, 0, TimeSpan.Zero);
+        TimeZoneInfo zone = TimeZoneResolver.ResolveTimeZone("America/New_York");
+        DateTimeOffset firstOccurrence = new(2026, 11, 1, 5, 30, 0, TimeSpan.Zero);
+        DateTimeOffset springForward = new(2026, 3, 8, 7, 30, 0, TimeSpan.Zero);
+        DateTimeOffset runningSince = springForward.AddDays(-1);
+        ScheduleTrigger daily = new(ScheduleTriggerKind.Daily, new TimeOnly(1, 30));
 
         // Act & Assert
-        Assert.IsTrue(ScheduleCadenceMatcher.IsDueAt("Daily 17:30", fridayEvening));
-        Assert.IsTrue(ScheduleCadenceMatcher.IsDueAt("Weekdays 09:00", mondayMorning));
-        Assert.IsTrue(ScheduleCadenceMatcher.IsDueAt("Weekly Fri 17:30", fridayEvening));
-        Assert.IsTrue(ScheduleCadenceMatcher.IsDueAt("Weekly Monday 09:00", mondayMorning));
-        Assert.IsFalse(ScheduleCadenceMatcher.IsDueAt("Weekly Monday 17:30", fridayEvening));
-        Assert.IsTrue(ScheduleCadenceMatcher.IsDueAt("Monthly 1st 10:00", firstOfMonth));
-        Assert.IsTrue(ScheduleCadenceMatcher.IsDueAt("Monthly 1 10:00", firstOfMonth));
-    }
-
-    [TestMethod]
-    public async Task ScheduleRunnerService_EvaluatesSchedulesInTheirConfiguredIanaTimeZonesAndDeduplicatesDstFallbackAsync()
-    {
-        // Arrange
-        FolderInfo folder = await this._store.UpsertFolderAsync(this._tempRoot, "tz-test").ConfigureAwait(false);
-        await this._store.UpsertScheduleAsync(new ScheduleDefinition(
-            "sch-ny",
-            "New York Morning",
-            "Daily 09:00",
-            "peony",
-            folder.Id,
-            "Run NY brief",
-            true,
-            null,
-            DateTimeOffset.UtcNow,
-            "America/New_York")).ConfigureAwait(false);
-        await this._store.UpsertScheduleAsync(new ScheduleDefinition(
-            "sch-sh",
-            "Shanghai Morning",
-            "Daily 09:00",
-            "peony",
-            folder.Id,
-            "Run Shanghai brief",
-            true,
-            null,
-            DateTimeOffset.UtcNow,
-            "Asia/Shanghai")).ConfigureAwait(false);
-        await this._store.UpsertScheduleAsync(new ScheduleDefinition(
-            "sch-dst",
-            "NY DST Fallback",
-            "Daily 01:30",
-            "peony",
-            folder.Id,
-            "Run DST check",
-            true,
-            null,
-            DateTimeOffset.UtcNow,
-            "America/New_York")).ConfigureAwait(false);
-
-        AgentRegistry registry = new([]);
-        ScheduleExecutor executor = new(this._store, registry);
-        using ScheduleRunnerService runner = new(this._store, executor);
-
-        // 2026-12-09 14:00:00Z = 09:00 EST (America/New_York) = 22:00 CST (Asia/Shanghai)
-        DateTimeOffset nyMorningUtc = new(2026, 12, 9, 14, 0, 0, TimeSpan.Zero);
-
-        // 2026-11-01 is US DST fall-back day:
-        // 05:30:00Z = 01:30 EDT (-04:00), 06:30:00Z = 01:30 EST (-05:00)
-        DateTimeOffset dstFirstOccurrenceUtc = new(2026, 11, 1, 5, 30, 0, TimeSpan.Zero);
-        DateTimeOffset dstSecondOccurrenceUtc = new(2026, 11, 1, 6, 30, 0, TimeSpan.Zero);
-
-        // Act
-        IReadOnlyList<ScheduleDefinition> persisted = await this._store.ListSchedulesAsync().ConfigureAwait(false);
-        IReadOnlyList<string> triggeredAtNyMorning = await runner.TickAsync(nyMorningUtc).ConfigureAwait(false);
-        IReadOnlyList<string> triggeredFirstDst = await runner.TickAsync(dstFirstOccurrenceUtc).ConfigureAwait(false);
-        IReadOnlyList<string> triggeredSecondDst = await runner.TickAsync(dstSecondOccurrenceUtc).ConfigureAwait(false);
-
-        // Assert
-        Assert.AreEqual("America/New_York", persisted.Single(static s => s.Id == "sch-ny").TimeZoneId);
-        Assert.AreEqual(1, triggeredAtNyMorning.Count);
-        Assert.AreEqual("sch-ny", triggeredAtNyMorning[0]);
-        Assert.AreEqual(1, triggeredFirstDst.Count);
-        Assert.AreEqual("sch-dst", triggeredFirstDst[0]);
-        Assert.AreEqual(0, triggeredSecondDst.Count);
+        Assert.IsTrue(ScheduleTriggerMatcher.IsDueAt(daily, zone, firstOccurrence, runningSince));
+        Assert.IsFalse(ScheduleTriggerMatcher.IsDueAt(daily, zone, firstOccurrence.AddHours(1), runningSince));
+        Assert.IsFalse(ScheduleTriggerMatcher.IsDueAt(daily with { Time = new TimeOnly(2, 30) }, zone, springForward, runningSince));
     }
 
     [TestMethod]

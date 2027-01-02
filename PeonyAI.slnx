@@ -14,11 +14,11 @@
     <Folder Name="/docs/01-requirements/">
         <File Path="docs/01-requirements/requirements.md" />
     </Folder>
-    <Folder Name="/docs/03-architecture/">
-        <File Path="docs/03-architecture/architecture.md" />
+    <Folder Name="/docs/02-architecture/">
+        <File Path="docs/02-architecture/architecture.md" />
     </Folder>
-    <Folder Name="/docs/04-detailed-design/">
-        <File Path="docs/04-detailed-design/detailed-design.md" />
+    <Folder Name="/docs/03-detailed-design/">
+        <File Path="docs/03-detailed-design/detailed-design.md" />
     </Folder>
     <Folder Name="/Solution Items/">
         <File Path=".dockerignore" />
@@ -43,17 +43,21 @@
         <Project Path="src/core/PeonyAI.AgentClientProtocol/PeonyAI.AgentClientProtocol.csproj" />
     </Folder>
     <Folder Name="/src/core/integrated-agent/">
-        <Project Path="src/core/integrated-agent/PeonyAI.Antigravity/PeonyAI.Antigravity.csproj" />
-        <Project Path="src/core/integrated-agent/PeonyAI.ClaudeCode/PeonyAI.ClaudeCode.csproj" />
-        <Project Path="src/core/integrated-agent/PeonyAI.Codex/PeonyAI.Codex.csproj" />
-        <Project Path="src/core/integrated-agent/PeonyAI.GithubCopilot/PeonyAI.GithubCopilot.csproj" />
-        <Project Path="src/core/integrated-agent/PeonyAI.PiAgent/PeonyAI.PiAgent.csproj" />
+        <Project Path="src/core/integrated-agent/PeonyAI.Agents.Antigravity/PeonyAI.Agents.Antigravity.csproj" />
+        <Project Path="src/core/integrated-agent/PeonyAI.Agents.ClaudeCode/PeonyAI.Agents.ClaudeCode.csproj" />
+        <Project Path="src/core/integrated-agent/PeonyAI.Agents.Codex/PeonyAI.Agents.Codex.csproj" />
+        <Project Path="src/core/integrated-agent/PeonyAI.Agents.GithubCopilot/PeonyAI.Agents.GithubCopilot.csproj" />
+        <Project Path="src/core/integrated-agent/PeonyAI.Agents.PiAgent/PeonyAI.Agents.PiAgent.csproj" />
     </Folder>
-    <Folder Name="/src/core/persistence/">
-        <Project Path="src/core/persistence/PeonyAI.EntityFrameworkCore/PeonyAI.EntityFrameworkCore.csproj" />
-        <Project Path="src/core/persistence/PeonyAI.EntityFrameworkCore.PostgreSql/PeonyAI.EntityFrameworkCore.PostgreSql.csproj" />
-        <Project Path="src/core/persistence/PeonyAI.EntityFrameworkCore.Sqlite/PeonyAI.EntityFrameworkCore.Sqlite.csproj" />
-        <Project Path="src/core/persistence/PeonyAI.EntityFrameworkCore.SqlServer/PeonyAI.EntityFrameworkCore.SqlServer.csproj" />
+    <Folder Name="/src/core/integrated-channel/">
+        <Project Path="src/core/integrated-channel/PeonyAI.Channels.Slack/PeonyAI.Channels.Slack.csproj" />
+    </Folder>
+    <Folder Name="/src/providers/persistence/">
+        <Project Path="src/providers/persistence/PeonyAI.Migrator/PeonyAI.Migrator.csproj" />
+        <Project Path="src/providers/persistence/PeonyAI.Persistence.EntityFrameworkCore/PeonyAI.Persistence.EntityFrameworkCore.csproj" />
+        <Project Path="src/providers/persistence/PeonyAI.Persistence.EntityFrameworkCore.PostgreSql/PeonyAI.Persistence.EntityFrameworkCore.PostgreSql.csproj" />
+        <Project Path="src/providers/persistence/PeonyAI.Persistence.EntityFrameworkCore.Sqlite/PeonyAI.Persistence.EntityFrameworkCore.Sqlite.csproj" />
+        <Project Path="src/providers/persistence/PeonyAI.Persistence.EntityFrameworkCore.SqlServer/PeonyAI.Persistence.EntityFrameworkCore.SqlServer.csproj" />
     </Folder>
     <Folder Name="/src/webapi/">
         <Project Path="src/webapi/PeonyAI.Api/PeonyAI.Api.csproj" />
